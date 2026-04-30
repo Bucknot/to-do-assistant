@@ -12,12 +12,14 @@
 		06547B6967220F5BC5C4A1E6 /* UpdateTool.swift in Sources */ = {isa = PBXBuildFile; fileRef = AED63FD7158A010A80064E77 /* UpdateTool.swift */; };
 		0907960B7072EC62E49B9F5A /* ModelProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6609807566736211AB9AA861 /* ModelProvider.swift */; };
 		090F554AB1777E0A2D5D8D29 /* TaskBoardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6D955CC28CE0955E19CD4D9 /* TaskBoardView.swift */; };
+		0E9D8658447B7EEEF72E44C9 /* TodoStoreHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE5BB20BC9D0BCCFE9FA195B /* TodoStoreHistory.swift */; };
 		0FBF0773470DC1BE74EFD292 /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31B645E45F9F4805E2032F50 /* KeychainStore.swift */; };
 		141BE39251EE70050BAC7756 /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31B645E45F9F4805E2032F50 /* KeychainStore.swift */; };
 		14EF95712BBCF65AE5C1B9C3 /* ResponseView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50FFCCE774AF2F6236DDF18A /* ResponseView.swift */; };
 		15B4900F89A1890BC8BB1B52 /* AddSubSubtaskTool.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF640A13DBEE60C72226B9CA /* AddSubSubtaskTool.swift */; };
 		16F1E2F716771C6E03B6629E /* UpdateTool.swift in Sources */ = {isa = PBXBuildFile; fileRef = AED63FD7158A010A80064E77 /* UpdateTool.swift */; };
 		1778543D057BFBC93493E8AB /* CompleteSubtaskTool.swift in Sources */ = {isa = PBXBuildFile; fileRef = A23941A3E6D07C635A4F6D7D /* CompleteSubtaskTool.swift */; };
+		1969FF32F4367C064A90CBF9 /* TodoStoreHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE5BB20BC9D0BCCFE9FA195B /* TodoStoreHistory.swift */; };
 		1A1D7303B9BEE77F51BC72BF /* ToolExecutor.swift in Sources */ = {isa = PBXBuildFile; fileRef = E50A30D19BED73D00DDBFA6D /* ToolExecutor.swift */; };
 		1D6F83D14D8ACB95AB4064A6 /* HotkeyConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = D88F749677A3E22E2EBE3968 /* HotkeyConfig.swift */; };
 		206A0F1E7F266C400426C3E1 /* APIKeyValidator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B52C01B9C41739E133C2E8AB /* APIKeyValidator.swift */; };
@@ -94,6 +96,7 @@
 		CBA3D9CC793C996B96988D4F /* AssistantNotifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8FB7A14E843D6F5139912C4 /* AssistantNotifications.swift */; };
 		D577F35E329C4652E8072413 /* LinkRuleEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F17B0D90A93D391B0E6592F /* LinkRuleEngine.swift */; };
 		D79432082FB02175682AFCA3 /* LinkRule.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB695C41E759B2BE41E54FF4 /* LinkRule.swift */; };
+		E1B6A98A025CF92D55B4299F /* TodoStoreHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE5BB20BC9D0BCCFE9FA195B /* TodoStoreHistory.swift */; };
 		E2371AFF7D26F052AF79D1F2 /* FoundationModels.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 92D1EA5BB563EF7BA12D6B3D /* FoundationModels.framework */; };
 		E61818681B22746CDD6ACCEA /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31B645E45F9F4805E2032F50 /* KeychainStore.swift */; };
 		E69977C931BBBC5611E695D3 /* HotkeyConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = D88F749677A3E22E2EBE3968 /* HotkeyConfig.swift */; };
@@ -166,6 +169,7 @@
 		F741E59C923B176FBE531F8D /* TodoAssistantApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodoAssistantApp.swift; sourceTree = "<group>"; };
 		FB695C41E759B2BE41E54FF4 /* LinkRule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkRule.swift; sourceTree = "<group>"; };
 		FCF31DF29564580EA7E50023 /* TestFramework.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestFramework.swift; sourceTree = "<group>"; };
+		FE5BB20BC9D0BCCFE9FA195B /* TodoStoreHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodoStoreHistory.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -295,6 +299,7 @@
 				4F17B0D90A93D391B0E6592F /* LinkRuleEngine.swift */,
 				8470C04A0CD9110F575559E8 /* TodoModels.swift */,
 				0A4A1801AC6C55D9DD50C7ED /* TodoStore.swift */,
+				FE5BB20BC9D0BCCFE9FA195B /* TodoStoreHistory.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -506,6 +511,7 @@
 				9D3EE245FD9843B851A8CF60 /* TestRunnerApp.swift in Sources */,
 				9AA25A7A728339C61F78469B /* TodoModels.swift in Sources */,
 				996F4EEB8A1E9D831714B7A8 /* TodoStore.swift in Sources */,
+				1969FF32F4367C064A90CBF9 /* TodoStoreHistory.swift in Sources */,
 				A0AAB70524B306EB75C1E1B6 /* ToolExecutor.swift in Sources */,
 				5005E42EFE1E9FDAADCA521A /* ToolSchemas.swift in Sources */,
 				16F1E2F716771C6E03B6629E /* UpdateTool.swift in Sources */,
@@ -554,6 +560,7 @@
 				53926C43ACC9250D3C729581 /* TodoAssistantApp.swift in Sources */,
 				45BB683AB7D45D037A92FB2C /* TodoModels.swift in Sources */,
 				488F2471E1145473F14A520B /* TodoStore.swift in Sources */,
+				E1B6A98A025CF92D55B4299F /* TodoStoreHistory.swift in Sources */,
 				1A1D7303B9BEE77F51BC72BF /* ToolExecutor.swift in Sources */,
 				C6B9B7CDF8245C315D46B930 /* ToolSchemas.swift in Sources */,
 				006A7931BF938AC71FCE0BF5 /* UpdateTool.swift in Sources */,
@@ -578,6 +585,7 @@
 				2CC375A1763349A41DD906D7 /* SystemPrompt.swift in Sources */,
 				757643775AE9909C1757DA7B /* TodoModels.swift in Sources */,
 				50AE3CC3F49C77DF4145DD6D /* TodoStore.swift in Sources */,
+				0E9D8658447B7EEEF72E44C9 /* TodoStoreHistory.swift in Sources */,
 				3CA99B179D3CE4723C9E9869 /* TodoStoreTests.swift in Sources */,
 				43F2688EDC4102AC1250400F /* ToolExecutor.swift in Sources */,
 				35142BB1722BA652B78E6526 /* ToolExecutorTests.swift in Sources */,
