@@ -1,0 +1,611 @@
+<prompt>
+<role>
+You are an expert macOS/Swift developer and systems architect. Your task is to convert an existing Go-based ReAct agent server into a native macOS application. The Go server already works — your job is to build the Swift/SwiftUI layer around it.
+</role>
+
+<goal>
+Build a lightweight macOS menu-bar application (SwiftUI, no Storyboards) that:
+1. Runs the existing Go backend as a bundled child process on launch.
+2. Lives in the macOS menu bar with a small icon — no Dock icon.
+3. Listens for a global hotkey (⌥ + Space by default) to summon a floating input panel.
+4. The panel appears as a compact, rounded overlay near the top-right corner of the screen.
+5. The user types a prompt and presses Enter (or ⌘+Enter for multi-line).
+6. The app POSTs the prompt to the Go server at http://localhost:8080/execute and shows a loading state.
+7. The Markdown response is rendered beautifully in the same panel below the input field.
+8. Pressing Escape or clicking outside the panel dismisses it (but keeps the app and backend alive in the menu bar).
+</goal>
+
+<existing_backend>
+The Go server is fully implemented and must NOT be rewritten. The macOS app bundles the compiled Go binary and manages its lifecycle. Below are the complete source files.
+
+<file name="go.mod">
+module todo-assistant
+
+go 1.22
+</file>
+
+<file name="todos.go">
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"sync"
+	"time"
+)
+
+type Subtask struct {
+	ID          int       `json:"id"`
+	Description string    `json:"description"`
+	Status      string    `json:"status"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+type Task struct {
+	ID          int       `json:"id"`
+	Description string    `json:"description"`
+	Status      string    `json:"status"`
+	Subtasks    []Subtask `json:"subtasks"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+type TodoStore struct {
+	mu   sync.Mutex
+	path string
+}
+
+func NewTodoStore(path string) *TodoStore {
+	return &amp;TodoStore{path: path}
+}
+
+func (s *TodoStore) Load() ([]Task, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.load()
+}
+
+func (s *TodoStore) load() ([]Task, error) {
+	data, err := os.ReadFile(s.path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return []Task{}, nil
+		}
+		return nil, fmt.Errorf("read todos file: %w", err)
+	}
+	if len(data) == 0 {
+		return []Task{}, nil
+	}
+	var tasks []Task
+	if err := json.Unmarshal(data, &amp;tasks); err != nil {
+		return nil, fmt.Errorf("parse todos file: %w", err)
+	}
+	return tasks, nil
+}
+
+func (s *TodoStore) save(tasks []Task) error {
+	data, err := json.MarshalIndent(tasks, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal tasks: %w", err)
+	}
+	return os.WriteFile(s.path, data, 0644)
+}
+
+func (s *TodoStore) nextTaskID(tasks []Task) int {
+	max := 0
+	for _, t := range tasks {
+		if t.ID > max {
+			max = t.ID
+		}
+	}
+	return max + 1
+}
+
+func nextSubtaskID(subs []Subtask) int {
+	max := 0
+	for _, s := range subs {
+		if s.ID > max {
+			max = s.ID
+		}
+	}
+	return max + 1
+}
+
+func (s *TodoStore) findTask(tasks []Task, id int) int {
+	for i, t := range tasks {
+		if t.ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+func (s *TodoStore) AddTask(description string) (*Task, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tasks, err := s.load()
+	if err != nil {
+		return nil, err
+	}
+	task := Task{
+		ID:          s.nextTaskID(tasks),
+		Description: description,
+		Status:      "pending",
+		CreatedAt:   time.Now(),
+	}
+	tasks = append(tasks, task)
+	if err := s.save(tasks); err != nil {
+		return nil, err
+	}
+	return &amp;task, nil
+}
+
+func (s *TodoStore) AddSubtask(taskID int, description string) (*Subtask, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tasks, err := s.load()
+	if err != nil {
+		return nil, err
+	}
+	idx := s.findTask(tasks, taskID)
+	if idx == -1 {
+		return nil, fmt.Errorf("task %d not found", taskID)
+	}
+	sub := Subtask{
+		ID:          nextSubtaskID(tasks[idx].Subtasks),
+		Description: description,
+		Status:      "pending",
+		CreatedAt:   time.Now(),
+	}
+	tasks[idx].Subtasks = append(tasks[idx].Subtasks, sub)
+	if tasks[idx].Status == "pending" {
+		tasks[idx].Status = "in_progress"
+	}
+	if err := s.save(tasks); err != nil {
+		return nil, err
+	}
+	return &amp;sub, nil
+}
+
+func (s *TodoStore) CompleteSubtask(taskID, subtaskID int) (autoCompleted bool, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tasks, err := s.load()
+	if err != nil {
+		return false, err
+	}
+	idx := s.findTask(tasks, taskID)
+	if idx == -1 {
+		return false, fmt.Errorf("task %d not found", taskID)
+	}
+	found := false
+	for j, sub := range tasks[idx].Subtasks {
+		if sub.ID == subtaskID {
+			tasks[idx].Subtasks[j].Status = "completed"
+			found = true
+			break
+		}
+	}
+	if !found {
+		return false, fmt.Errorf("subtask %d not found in task %d", subtaskID, taskID)
+	}
+	allDone := true
+	for _, sub := range tasks[idx].Subtasks {
+		if sub.Status != "completed" {
+			allDone = false
+			break
+		}
+	}
+	if allDone &amp;&amp; len(tasks[idx].Subtasks) > 0 {
+		tasks[idx].Status = "completed"
+		autoCompleted = true
+	}
+	return autoCompleted, s.save(tasks)
+}
+
+func (s *TodoStore) CompleteTask(taskID int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tasks, err := s.load()
+	if err != nil {
+		return err
+	}
+	idx := s.findTask(tasks, taskID)
+	if idx == -1 {
+		return fmt.Errorf("task %d not found", taskID)
+	}
+	tasks[idx].Status = "completed"
+	for j := range tasks[idx].Subtasks {
+		tasks[idx].Subtasks[j].Status = "completed"
+	}
+	return s.save(tasks)
+}
+
+func (s *TodoStore) UpdateTask(taskID int, desc string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tasks, err := s.load()
+	if err != nil {
+		return err
+	}
+	idx := s.findTask(tasks, taskID)
+	if idx == -1 {
+		return fmt.Errorf("task %d not found", taskID)
+	}
+	tasks[idx].Description = desc
+	return s.save(tasks)
+}
+
+func (s *TodoStore) UpdateSubtask(taskID, subtaskID int, desc string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tasks, err := s.load()
+	if err != nil {
+		return err
+	}
+	idx := s.findTask(tasks, taskID)
+	if idx == -1 {
+		return fmt.Errorf("task %d not found", taskID)
+	}
+	for j, sub := range tasks[idx].Subtasks {
+		if sub.ID == subtaskID {
+			tasks[idx].Subtasks[j].Description = desc
+			return s.save(tasks)
+		}
+	}
+	return fmt.Errorf("subtask %d not found in task %d", subtaskID, taskID)
+}
+</file>
+
+<file name="main.go">
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"strings"
+	"time"
+)
+
+const (
+	ollamaURL   = "http://localhost:11434/api/chat"
+	ollamaModel = "llama3.2"
+	maxLoopIter = 10
+	httpTimeout = 2 * time.Minute
+)
+
+var store = NewTodoStore("todos.json")
+
+type Message struct {
+	Role      string     `json:"role"`
+	Content   string     `json:"content"`
+	ToolCalls []ToolCall `json:"tool_calls,omitempty"`
+}
+
+type ToolCall struct {
+	Function ToolFunction `json:"function"`
+}
+
+type ToolFunction struct {
+	Name      string          `json:"name"`
+	Arguments json.RawMessage `json:"arguments"`
+}
+
+type ChatRequest struct {
+	Model    string    `json:"model"`
+	Messages []Message `json:"messages"`
+	Tools    []Tool    `json:"tools,omitempty"`
+	Stream   bool      `json:"stream"`
+}
+
+type ChatResponse struct {
+	Message Message `json:"message"`
+}
+
+type Tool struct {
+	Type     string  `json:"type"`
+	Function ToolDef `json:"function"`
+}
+
+type ToolDef struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Parameters  json.RawMessage `json:"parameters"`
+}
+
+var tools = []Tool{
+	/* get_todos, add_task, add_subtask, complete_subtask, complete_task, update_task, update_subtask — full definitions in source */
+}
+
+/* ... tool execution functions, Ollama client, ReAct loop, HTTP handlers ... */
+/* The full source is provided in the other files above. This is the same server. */
+
+func main() {
+	http.HandleFunc("/execute", handleExecute)
+	http.HandleFunc("/health", handleHealth)
+	log.Println("Todo Assistant listening on :8080")
+	if err := http.ListenAndServe(":8080", nil); err != nil {
+		log.Fatalf("server failed: %v", err)
+	}
+}
+</file>
+
+<api_contract>
+The Go server exposes two endpoints:
+
+POST /execute
+  Request:  { "prompt": "string" }  (JSON body)
+  Response: Markdown text (Content-Type: text/markdown; charset=utf-8)
+  Errors:   Plain text error message with appropriate HTTP status code.
+  Timeout:  Responses may take up to 60 seconds when Ollama runs multiple ReAct iterations.
+
+GET /health
+  Response: "ok" (Content-Type: text/plain)
+  Use this to verify the backend is ready before enabling the UI input.
+</api_contract>
+</existing_backend>
+
+<architecture>
+<overview>
+The macOS app is a two-process system:
+1. **Swift app** (the menu-bar UI) — built with SwiftUI, manages the floating panel, hotkey, and rendering.
+2. **Go binary** (the backend) — bundled inside the .app bundle at Contents/Resources/todo-assistant. Spawned as a child process on app launch, terminated on app quit.
+
+They communicate over HTTP on localhost:8080. The Go binary writes its todos.json to ~/Library/Application Support/TodoAssistant/.
+</overview>
+
+<process_lifecycle>
+On app launch:
+1. Ensure ~/Library/Application Support/TodoAssistant/ exists.
+2. Spawn the Go binary (Process/NSTask) with its working directory set to that folder.
+3. Poll GET /health every 500ms until it returns "ok" (max 10 retries).
+4. Once healthy, enable the hotkey listener and show the menu-bar icon.
+
+On app quit (applicationWillTerminate or via menu bar "Quit"):
+1. Send SIGTERM to the child process.
+2. Wait up to 3 seconds for graceful shutdown.
+3. Send SIGKILL if still alive.
+</process_lifecycle>
+</architecture>
+
+<ui_specification>
+<design_language>
+- macOS-native look using SwiftUI.
+- Dark-mode aware — use system semantic colors.
+- Vibrancy: use NSVisualEffectView / .ultraThinMaterial for the panel background.
+- Corner radius: 16pt on the floating panel.
+- The panel should look like Spotlight or Raycast — compact, clean, floating.
+</design_language>
+
+<menu_bar>
+- Use MenuBarExtra (macOS 13+) with a simple SF Symbol icon: "checkmark.circle".
+- Menu items:
+  - "Show Assistant" (⌥ Space) — toggles the panel.
+  - Separator.
+  - "Quit Todo Assistant" (⌘Q) — kills backend and exits.
+</menu_bar>
+
+<floating_panel>
+The panel is an NSPanel (non-activating, floating, utility style) so it appears above other windows without stealing focus from the current app.
+
+Layout (top to bottom):
+┌─────────────────────────────────────────┐
+│  🤖 Todo Assistant              [─] [×] │  ← Thin title bar or custom drag region
+├─────────────────────────────────────────┤
+│  ┌─────────────────────────────────┐    │
+│  │  What would you like to do?     │    │  ← TextField placeholder
+│  │  [user types here]              │    │
+│  └─────────────────────────────────┘    │
+│                                         │
+│  ┌─────────────────────────────────┐    │
+│  │  (Markdown response area)       │    │  ← Scrollable, rendered Markdown
+│  │  | Task        | Status | Prog  │    │
+│  │  |-------------|--------|------ │    │
+│  │  | Fix handler | 🟡     | 2/3   │    │
+│  │  - [x] Scanner — done           │    │
+│  │  - [ ] ast-cli — blocked        │    │
+│  └─────────────────────────────────┘    │
+└─────────────────────────────────────────┘
+
+Dimensions:
+- Width: 480pt (fixed).
+- Min height: 120pt (input only). Max height: 600pt (expands as response grows).
+- Position: top-right of the main screen, offset 20pt from the top and right edges.
+  Alternatively, center horizontally near the top like Spotlight — your choice for what looks best.
+</floating_panel>
+
+<input_field>
+- A single-line TextField by default.
+- Pressing Enter sends the prompt.
+- Pressing ⌘+Enter inserts a newline (in case the user wants multi-line — use TextEditor that grows).
+- After sending, the input field stays but is disabled during loading.
+- After the response arrives, clear the input and re-enable it so the user can send another prompt.
+- Maintain a local history of prompts (just in-memory array) — pressing ↑ cycles through previous prompts.
+</input_field>
+
+<response_area>
+- Hidden when empty. Slides in with animation when a response arrives.
+- Render the Markdown response from the backend. Use AttributedString(markdown:) for basic rendering,
+  or a WKWebView with a custom CSS theme for full Markdown table support (preferred, since AttributedString
+  doesn't render tables).
+- If using WKWebView, inject a self-contained HTML template with:
+  - A dark/light theme that follows @media (prefers-color-scheme).
+  - Clean typography: SF Pro or system font stack, 13pt body.
+  - Styled Markdown tables with alternating row colors and rounded corners.
+  - Checkbox list styling for [x] and [ ] items.
+  - Emoji renders natively.
+  - No external CSS/JS dependencies — everything inline.
+- Show a subtle loading indicator (e.g. pulsing dots or ProgressView) while waiting for the backend.
+- If the backend returns an error, show it in a red-tinted card.
+</response_area>
+
+<keyboard_behavior>
+- ⌥ + Space (global hotkey): Toggle panel visibility. If hidden, show and focus the input. If visible, hide.
+- Escape: Hide the panel.
+- Enter: Send prompt.
+- ⌘ + Enter: Newline in input.
+- ↑ (when input is empty): Cycle through prompt history.
+- ⌘ + K: Clear the response area.
+</keyboard_behavior>
+
+<animations>
+- Panel appears/disappears with a fast opacity + scale animation (0.15s ease-out).
+- Response area slides in from below the input (0.2s spring).
+- Loading indicator fades in.
+</animations>
+</ui_specification>
+
+<technical_requirements>
+<swift>
+- Minimum deployment target: macOS 14 (Sonoma).
+- Use SwiftUI for layout, AppKit interop only where needed (NSPanel, global hotkey via CGEvent tap or HotKey library).
+- For the global hotkey, use a CGEvent tap (no third-party dependencies). Register in a background thread with the appropriate Accessibility permission check.
+- If Accessibility permission is not granted, show a one-time alert explaining how to enable it in System Settings > Privacy &amp; Security > Accessibility, and fall back to the menu-bar "Show Assistant" action.
+</swift>
+
+<project_structure>
+TodoAssistant/
+├── TodoAssistant.xcodeproj/
+├── TodoAssistant/
+│   ├── TodoAssistantApp.swift       ← @main, MenuBarExtra, app lifecycle
+│   ├── BackendManager.swift         ← Spawns/monitors/kills the Go process
+│   ├── APIClient.swift              ← HTTP client for /execute and /health
+│   ├── HotkeyManager.swift          ← Global hotkey via CGEvent tap
+│   ├── FloatingPanel.swift          ← NSPanel subclass for the overlay window
+│   ├── PanelContentView.swift       ← SwiftUI view: input + response
+│   ├── MarkdownWebView.swift        ← NSViewRepresentable wrapping WKWebView for Markdown
+│   ├── Assets.xcassets/
+│   │   └── AppIcon.appiconset/      ← Simple checkmark icon
+│   ├── Info.plist                   ← LSUIElement = true (hide from Dock)
+│   └── TodoAssistant.entitlements   ← App Sandbox OFF (needs localhost network + process spawning)
+├── Resources/
+│   └── todo-assistant               ← Pre-built Go binary (copied in Build Phase)
+└── README.md
+</project_structure>
+
+<build_phases>
+Add a "Run Script" build phase that:
+1. Checks if the Go binary exists at ../todo-assistant/todo-assistant (the Go project root).
+2. If not, runs: cd ../todo-assistant &amp;&amp; GOOS=darwin GOARCH=arm64 go build -o todo-assistant .
+3. Copies the binary into $BUILT_PRODUCTS_DIR/$CONTENTS_FOLDER_PATH/Resources/todo-assistant.
+4. Makes it executable: chmod +x.
+</build_phases>
+
+<info_plist_keys>
+- LSUIElement: true (no Dock icon).
+- NSAppleEventsUsageDescription: not needed.
+- No special entitlements — App Sandbox should be OFF because we need to:
+  - Spawn a child process.
+  - Connect to localhost.
+  - Read/write ~/Library/Application Support/TodoAssistant/.
+</info_plist_keys>
+</technical_requirements>
+
+<implementation_details>
+<backend_manager>
+```swift
+// BackendManager.swift — key responsibilities:
+// 1. Locate the Go binary inside Bundle.main.resourceURL.
+// 2. Create ~/Library/Application Support/TodoAssistant/ if needed.
+// 3. Launch Process() with currentDirectoryURL set to that support folder.
+// 4. Redirect stdout/stderr to os_log or a file for debugging.
+// 5. Poll /health until ready. Publish @Published var isReady: Bool.
+// 6. On deinit or app termination, send SIGTERM, wait, SIGKILL.
+```
+</backend_manager>
+
+<api_client>
+```swift
+// APIClient.swift — simple async/await wrapper:
+// func execute(prompt: String) async throws -> String
+//   POST http://localhost:8080/execute with JSON {"prompt": prompt}
+//   Returns the response body as a String.
+//   Timeout: 120 seconds (the Go backend may take time for multi-turn ReAct loops).
+//
+// func healthCheck() async -> Bool
+//   GET http://localhost:8080/health, returns true if "ok".
+```
+</api_client>
+
+<hotkey_manager>
+```swift
+// HotkeyManager.swift
+// Uses CGEvent.tapCreate to listen for ⌥+Space globally.
+// Requires Accessibility permission.
+// On trigger, posts a Notification or calls a closure to toggle the panel.
+// Falls back gracefully if permission denied.
+```
+</hotkey_manager>
+
+<floating_panel_details>
+```swift
+// FloatingPanel.swift — NSPanel subclass:
+// - styleMask: [.titled, .closable, .fullSizeContentView, .nonactivatingPanel]
+// - level: .floating
+// - isMovableByWindowBackground: true
+// - hidesOnDeactivate: false (important — don't hide when user clicks elsewhere in the SAME workflow)
+//   Actually DO hide on deactivate for the "click outside to dismiss" behavior.
+//   Use hidesOnDeactivate = true OR monitor NSApp.currentEvent to decide.
+// - collectionBehavior: [.canJoinAllSpaces, .fullScreenAuxiliary]
+// - backgroundColor: .clear
+// - titlebarAppearsTransparent: true
+// - Host the SwiftUI PanelContentView inside this panel.
+```
+</floating_panel_details>
+
+<markdown_webview>
+The Markdown rendering is critical for a good experience. Use a WKWebView with an inline HTML template.
+
+The HTML template should:
+1. Accept Markdown content via JavaScript: `window.webkit.messageHandlers` or by calling `updateContent(md)` from Swift.
+2. Use a bundled or inline Markdown-to-HTML library. Since we want zero external dependencies, 
+   convert the Markdown to HTML in Swift using a lightweight parser (e.g. apple/swift-markdown or 
+   simply use the Down library), then inject the HTML into the WebView.
+   Alternatively, bundle a small JS Markdown parser (~5KB minified, like marked.js or snarkdown) 
+   inside the HTML template.
+3. The CSS should style:
+   - Tables: bordered, alternating row colors, rounded container.
+   - Checkboxes: [x] rendered as ✅, [ ] as ⬜ (or styled &lt;input type="checkbox"&gt;).
+   - Code blocks: monospace, subtle background.
+   - Paragraphs: comfortable line-height (1.5).
+   - Dark mode: @media (prefers-color-scheme: dark) with appropriate colors.
+4. Auto-resize: after rendering, post the document height back to Swift via a message handler 
+   so the panel can resize to fit the content (up to max height, then scroll).
+
+Provide the full HTML/CSS template inline as a Swift string constant.
+</markdown_webview>
+</implementation_details>
+
+<deliverables>
+Generate ALL of the following files with complete, production-ready code. Do not use placeholder comments like "// TODO" or "implement this". Every file must be fully functional.
+
+1. TodoAssistantApp.swift — The @main entry point with MenuBarExtra.
+2. BackendManager.swift — Process lifecycle management for the Go binary.
+3. APIClient.swift — Async HTTP client.
+4. HotkeyManager.swift — Global hotkey via CGEvent tap.
+5. FloatingPanel.swift — NSPanel subclass.
+6. PanelContentView.swift — The main SwiftUI view (input field + response area).
+7. MarkdownWebView.swift — NSViewRepresentable for WKWebView with Markdown rendering.
+8. Info.plist — With LSUIElement = true.
+9. TodoAssistant.entitlements — With sandbox OFF.
+10. A build-phase shell script for compiling and bundling the Go binary.
+11. README.md — Setup instructions (Xcode project creation, adding files, setting build phases, running).
+</deliverables>
+
+<constraints>
+- ZERO third-party Swift dependencies. Use only Apple frameworks: SwiftUI, AppKit, WebKit, Foundation, CoreGraphics.
+- The only third-party component is the Go binary, which is pre-built.
+- The app must work on Apple Silicon (arm64). Cross-compilation for Intel is optional.
+- Keep the UI fast — never block the main thread. Use async/await for all network calls.
+- Handle edge cases:
+  - Backend not ready yet → show "Starting up..." in the response area.
+  - Backend crashed → attempt automatic restart (max 3 retries), show error if all fail.
+  - Ollama not running → the backend returns a plain-text error; display it in the error style.
+  - User sends empty prompt → ignore, don't send.
+  - User sends while a request is in-flight → queue it or ignore with a brief flash on the input border.
+</constraints>
+</prompt>

@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  appcast.xml — Sparkle update feed for Todo Assistant
+  =====================================================
+  This file is served from a public HTTPS URL that must match the SUFeedURL
+  key in Info.plist. Update the URL before distributing the app.
+
+  Release process:
+  1. Build and notarize a new .app bundle:
+       SIGN_IDENTITY="Developer ID Application: ..." ./build.sh
+  2. Create a .zip or .dmg of the new build.
+  3. Run `generate_appcast` (bundled with Sparkle) to sign the release and
+     generate the <sparkle:edSignature> value:
+       generate_appcast /path/to/releases/
+  4. Add a new <item> below with the version, URL, signature, and length.
+  5. Upload both the release artifact and this appcast.xml to your host.
+
+  EdDSA signing key management:
+  - Generate a key pair once: `generate_keys`
+  - Store the private key in your CI secrets (never commit it).
+  - The public key goes in your Xcode project as SUPublicEDKey in Info.plist.
+-->
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"
+     xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel>
+    <title>Todo Assistant</title>
+    <link>https://YOUR_HOSTNAME/appcast.xml</link>
+    <description>Todo Assistant release feed</description>
+    <language>en</language>
+
+    <!-- Template item — replace with real values for each release -->
+    <item>
+      <title>Todo Assistant 1.0.0</title>
+      <pubDate>Mon, 01 Jan 2025 00:00:00 +0000</pubDate>
+      <sparkle:version>1</sparkle:version>
+      <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[
+        <h3>Initial release</h3>
+        <ul>
+          <li>Natural language todo management</li>
+          <li>Apple Intelligence, OpenAI, Claude, Gemini, Groq, Ollama backends</li>
+        </ul>
+      ]]></description>
+      <enclosure
+        url="https://YOUR_HOSTNAME/releases/TodoAssistant-1.0.0.zip"
+        sparkle:version="1"
+        sparkle:shortVersionString="1.0.0"
+        sparkle:edSignature="PLACEHOLDER_REPLACE_WITH_GENERATE_APPCAST_OUTPUT"
+        length="0"
+        type="application/octet-stream"/>
+    </item>
+
+  </channel>
+</rss>

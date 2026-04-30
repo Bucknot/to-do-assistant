@@ -1,0 +1,30 @@
+# Build outputs
+build/
+*.o
+*.d
+
+# Xcode
+DerivedData/
+*.xcuserstate
+xcuserdata/
+*.xccheckout
+*.moved-aside
+*.xcscmblueprint
+
+# macOS
+.DS_Store
+**/.DS_Store
+
+# IDE / AI session files
+.cursor/
+.claude_session
+.vscode/
+
+# User data (never commit live data)
+todos.json
+
+# Secrets (belt-and-suspenders)
+*.pem
+*.key
+.env
+.env.*

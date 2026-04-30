@@ -1,0 +1,111 @@
+name: TodoAssistant
+options:
+  deploymentTarget:
+    macOS: "26.0"
+  xcodeVersion: "16.0"
+  bundleIdPrefix: com.todoassistant
+
+packages:
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    from: "2.0.0"
+
+targets:
+  TodoAssistant:
+    type: application
+    platform: macOS
+    sources:
+      - TodoAssistant
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.todoassistant.app
+        MACOSX_DEPLOYMENT_TARGET: "26.0"
+        INFOPLIST_FILE: TodoAssistant/Info.plist
+        CODE_SIGN_ENTITLEMENTS: TodoAssistant/TodoAssistant.entitlements
+        SWIFT_VERSION: "6.0"
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_HARDENED_RUNTIME: true
+        PRODUCT_NAME: Todo Assistant
+        GENERATE_INFOPLIST_FILE: false
+        COMBINE_HIDPI_IMAGES: true
+    dependencies:
+      - framework: FoundationModels.framework
+        embed: false
+      - package: Sparkle
+        product: Sparkle
+
+  TodoAssistantUnitTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      # Include core logic (models, tools, logger) – exclude UI, app-entry, and network providers
+      # (network providers have Swift 6 sendability issues unrelated to the tested logic)
+      - path: TodoAssistant
+        excludes:
+          - TodoAssistantApp.swift
+          - PanelContentView.swift
+          - PanelController.swift
+          - SettingsWindowController.swift
+          - FloatingPanel.swift
+          - HotkeyManager.swift
+          - Services/APIServer.swift
+          - Services/AssistantNotifications.swift
+          - Services/CrashReporter.swift
+          - Services/SparkleHost.swift
+          - Views
+          - Assets.xcassets
+          - Providers/ModelProvider.swift
+          - Providers/OllamaProvider.swift
+          - Providers/OllamaManager.swift
+          - Providers/ChatGPTProvider.swift
+          - Providers/ClaudeProvider.swift
+          - Providers/GeminiProvider.swift
+          - Providers/FoundationModelProvider.swift
+          - Providers/APIKeyValidator.swift
+          - Providers/ModelListFetcher.swift
+      # Unit test sources
+      - TodoAssistantUnitTests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.todoassistant.unit-tests
+        MACOSX_DEPLOYMENT_TARGET: "26.0"
+        SWIFT_VERSION: "6.0"
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_HARDENED_RUNTIME: false
+    dependencies:
+      - framework: FoundationModels.framework
+        embed: false
+
+  TestRunner:
+    type: application
+    platform: macOS
+    sources:
+      # Share core app code (models, tools, providers, logger) – exclude UI/app-entry files
+      - path: TodoAssistant
+        excludes:
+          - TodoAssistantApp.swift
+          - PanelContentView.swift
+          - PanelController.swift
+          - SettingsWindowController.swift
+          - FloatingPanel.swift
+          - HotkeyManager.swift
+          - Services/APIServer.swift
+          - Services/CrashReporter.swift
+          - Services/SparkleHost.swift
+          - Views
+      # Test-specific files
+      - TodoAssistantTests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.todoassistant.tests
+        MACOSX_DEPLOYMENT_TARGET: "26.0"
+        INFOPLIST_FILE: TodoAssistantTests/Info.plist
+        CODE_SIGN_ENTITLEMENTS: TodoAssistantTests/TestRunner.entitlements
+        SWIFT_VERSION: "6.0"
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_HARDENED_RUNTIME: false
+        PRODUCT_NAME: Todo Assistant Tests
+        GENERATE_INFOPLIST_FILE: false
+    dependencies:
+      - framework: FoundationModels.framework
+        embed: false

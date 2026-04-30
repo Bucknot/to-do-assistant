@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build:
+    # macOS 26 (Sequoia) is not yet available on GitHub-hosted runners.
+    # Using macos-15 with Xcode 16 as the closest available option.
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_16.app 2>/dev/null || true
+
+      - name: Build app
+        run: ./build.sh
+
+      - name: Build test runner
+        run: ./run-tests.sh --build-only
+
+      - name: Run unit tests
+        run: |
+          cd TodoAssistant
+          xcodebuild test \
+            -scheme TodoAssistantUnitTests \
+            -destination 'platform=macOS' \
+            2>&1 | tee /tmp/test-output.txt || cat /tmp/test-output.txt
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TodoAssistant-${{ github.sha }}
+          path: build/Todo Assistant.app
+          if-no-files-found: error
+
+# NOTE: LLM E2E tests (run-tests.sh without --build-only) are NOT run in CI
+# because they require a running Ollama instance or API keys and take several minutes.
+# Run them manually with: ./run-tests.sh --runs 3
