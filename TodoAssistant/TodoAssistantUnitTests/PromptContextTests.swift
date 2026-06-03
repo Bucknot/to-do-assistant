@@ -81,4 +81,30 @@ final class PromptContextTests: XCTestCase {
         let shortID = String(t.id.uuidString.prefix(8))
         XCTAssertTrue(ctx.contains("taskID=\(shortID)"), "context: \(ctx)")
     }
+
+    func testSystemPrompt_buildComposesStaticThenDynamic() {
+        let built = SystemPrompt.build(todoContext: "⬜ (taskID=abcd1234) buy milk")
+        XCTAssertTrue(built.contains("CASE 1"), "static rules present")
+        XCTAssertTrue(built.contains("buy milk"), "dynamic task list present")
+        let staticIdx = built.range(of: "CASE 1")!.lowerBound
+        let dynamicIdx = built.range(of: "buy milk")!.lowerBound
+        XCTAssertLessThan(staticIdx, dynamicIdx, "static rules precede the task list (cache prefix order)")
+    }
+
+    func testSystemPrompt_staticRulesAreConstant() {
+        XCTAssertEqual(SystemPrompt.staticRules, SystemPrompt.staticRules)
+        XCTAssertFalse(SystemPrompt.staticRules.contains("buy milk"))
+        XCTAssertTrue(SystemPrompt.staticRules.contains("CASE 1"))
+    }
+
+    func testSystemPrompt_dynamicContext_emptyAddsCreateGuidance() {
+        let dyn = SystemPrompt.dynamicContext(todoContext: "No tasks.")
+        XCTAssertTrue(dyn.contains("EMPTY"))
+        XCTAssertTrue(dyn.contains("addTask"))
+    }
+
+    func testSystemPrompt_dynamicContext_completedOnlyAlsoAddsCreateGuidance() {
+        let dyn = SystemPrompt.dynamicContext(todoContext: "No active tasks. (3 completed)")
+        XCTAssertTrue(dyn.contains("addTask"), "completed-only list is still treated as empty")
+    }
 }
