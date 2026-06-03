@@ -155,16 +155,16 @@ final class OllamaManager: ObservableObject {
         healthTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] timer in
             attempts += 1
             Task { @MainActor [weak self] in
-                guard let self else { timer.invalidate(); return }
+                guard let self else { return }
                 let reachable = await self.checkReachable()
                 if reachable {
-                    timer.invalidate()
+                    self.healthTimer?.invalidate()
                     self.healthTimer = nil
                     self.status = .running
                     self.flog.info("OllamaManager: server is healthy", category: "OllamaManager")
                     await self.refreshModels()
                 } else if attempts > 15 {
-                    timer.invalidate()
+                    self.healthTimer?.invalidate()
                     self.healthTimer = nil
                     if self.status == .starting {
                         self.status = .error("Server did not become healthy in 15s")

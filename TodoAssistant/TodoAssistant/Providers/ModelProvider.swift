@@ -189,11 +189,12 @@ final class ProviderSettings: ObservableObject {
         self.customBaseURL = d.string(forKey: "customBaseURL") ?? "https://api.example.com/v1"
         self.customModel   = d.string(forKey: "customModel") ?? ""
 
-        // Migrate any API keys that still live in UserDefaults → Keychain, then delete from UserDefaults
+        // Migrate legacy UserDefaults API keys → Keychain. Check UserDefaults first so we avoid
+        // Keychain round-trips on every launch after migration (reduces unlock prompts).
         let apiKeyNames = ["openAIAPIKey", "claudeAPIKey", "geminiAPIKey", "groqAPIKey", "customAPIKey"]
         for keyName in apiKeyNames {
-            if KeychainStore.get(keyName).isEmpty,
-               let existing = d.string(forKey: keyName), !existing.isEmpty {
+            guard let existing = d.string(forKey: keyName), !existing.isEmpty else { continue }
+            if KeychainStore.get(keyName).isEmpty {
                 KeychainStore.set(existing, for: keyName)
                 d.removeObject(forKey: keyName)
             }

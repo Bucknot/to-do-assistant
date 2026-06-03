@@ -12,7 +12,7 @@ import MetricKit
 import Foundation
 
 @available(macOS 12, *)
-final class CrashReporter: NSObject, MXMetricManagerSubscriber {
+final class CrashReporter: NSObject, MXMetricManagerSubscriber, @unchecked Sendable {
     static let shared = CrashReporter()
 
     private let crashReportsDir: URL

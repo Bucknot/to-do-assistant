@@ -59,7 +59,8 @@ actor GeminiProvider: ModelProvider {
                 ])
 
                 var responseParts: [[String: Any]] = []
-                for (name, args) in functionCalls {
+                for (name, rawArgs) in functionCalls {
+                    nonisolated(unsafe) let args = rawArgs
                     flog.info("Gemini: tool call [\(iteration+1)]: \(name)", category: "Gemini")
                     let result: String
                     do {

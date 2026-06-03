@@ -4,6 +4,16 @@ import AppKit
 /// Applies URL detection and user-defined link rules to a plain-text string,
 /// returning an `AttributedString` with `.link` attributes on matched ranges.
 enum LinkRuleEngine {
+    private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+    nonisolated(unsafe) private static let regexCache = NSCache<NSString, NSRegularExpression>()
+
+    private static func cachedRegex(for pattern: String) -> NSRegularExpression? {
+        let key = pattern as NSString
+        if let cached = regexCache.object(forKey: key) { return cached }
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else { return nil }
+        regexCache.setObject(regex, forKey: key)
+        return regex
+    }
 
     /// Processes `text` with the system URL detector first, then each enabled rule in order.
     /// Ranges already linked by an earlier rule are skipped to prevent double-linking.
@@ -31,7 +41,7 @@ enum LinkRuleEngine {
         }
 
         // 1. System URL detection (handles http/https/mailto/etc.)
-        if let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
+        if let detector = Self.detector {
             detector.enumerateMatches(in: text, options: [], range: fullRange) { result, _, _ in
                 guard let result, let url = result.url, !overlaps(result.range) else { return }
                 link(url, at: result.range)
@@ -40,7 +50,7 @@ enum LinkRuleEngine {
 
         // 2. User-defined link rules, applied in the order they appear in settings.
         for rule in rules where rule.isEnabled {
-            guard let regex = rule.makeRegex() else { continue }
+            guard let regex = Self.cachedRegex(for: rule.pattern) else { continue }
             regex.enumerateMatches(in: text, options: [], range: fullRange) { result, _, _ in
                 guard let result, !overlaps(result.range) else { return }
                 guard let url = rule.buildURL(match: result, in: text) else { return }
