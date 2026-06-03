@@ -27,16 +27,47 @@ enum RowScrollID: Hashable {
     case subsubtask(UUID, UUID, UUID)
 }
 
+// MARK: - Collapsed row outline (persisted)
+
+private enum TaskBoardCollapsePersistence {
+    private static let taskIDsKey = "taskBoard.collapsedTaskIDs"
+    private static let subtaskKeysKey = "taskBoard.collapsedSubtaskKeys"
+
+    static func loadTaskIDs() -> Set<UUID> {
+        guard let data = UserDefaults.standard.data(forKey: taskIDsKey),
+              let strings = try? JSONDecoder().decode([String].self, from: data)
+        else { return [] }
+        return Set(strings.compactMap { UUID(uuidString: $0) })
+    }
+
+    static func loadSubtaskKeys() -> Set<String> {
+        guard let data = UserDefaults.standard.data(forKey: subtaskKeysKey),
+              let keys = try? JSONDecoder().decode([String].self, from: data)
+        else { return [] }
+        return Set(keys)
+    }
+
+    static func save(taskIDs: Set<UUID>, subtaskKeys: Set<String>) {
+        if let data = try? JSONEncoder().encode(taskIDs.map(\.uuidString).sorted()) {
+            UserDefaults.standard.set(data, forKey: taskIDsKey)
+        }
+        if let data = try? JSONEncoder().encode(subtaskKeys.sorted()) {
+            UserDefaults.standard.set(data, forKey: subtaskKeysKey)
+        }
+    }
+}
+
 // MARK: - Task board (right pane)
 
 struct TaskBoardView: View {
     @ObservedObject var storeVM: TodoStoreViewModel
     @ObservedObject private var providerSettings = ProviderSettings.shared
     @Binding var focusBoardTrigger: Bool
+    @Binding var focusSearchTrigger: Bool
     @State private var newTaskText = ""
     @State private var isAddingTask = false
-    @State private var collapsedTasks: Set<UUID> = []
-    @State private var collapsedSubtasks: Set<String> = []
+    @State private var collapsedTasks: Set<UUID> = TaskBoardCollapsePersistence.loadTaskIDs()
+    @State private var collapsedSubtasks: Set<String> = TaskBoardCollapsePersistence.loadSubtaskKeys()
     @AppStorage("showCompleted") private var showCompleted = false
     @State private var isHoveringCompletedToggle = false
     @State private var searchText = ""
@@ -104,12 +135,24 @@ struct TaskBoardView: View {
         .onReceive(NotificationCenter.default.publisher(for: .panelDidShow)) { _ in
             searchText = ""
         }
+        .onChange(of: collapsedTasks) { _, _ in
+            TaskBoardCollapsePersistence.save(taskIDs: collapsedTasks, subtaskKeys: collapsedSubtasks)
+        }
+        .onChange(of: collapsedSubtasks) { _, _ in
+            TaskBoardCollapsePersistence.save(taskIDs: collapsedTasks, subtaskKeys: collapsedSubtasks)
+        }
         .onChange(of: focusBoardTrigger) { _, triggered in
             guard triggered else { return }
             focusBoardTrigger = false
             guard let first = flatItems.first else { return }
             focusedItem = first
             isBoardFocused = true
+        }
+        .onChange(of: focusSearchTrigger) { _, triggered in
+            guard triggered else { return }
+            focusSearchTrigger = false
+            isBoardFocused = false
+            isSearchFocused = true
         }
     }
 
@@ -224,6 +267,7 @@ struct TaskBoardView: View {
                 .font(.system(size: 11))
                 .focused($isSearchFocused)
                 .frame(width: isSearchFocused || !searchText.isEmpty ? 100 : 44)
+                .help("Focus with ⌘F")
 
             if !searchText.isEmpty {
                 Button(action: {
@@ -744,7 +788,7 @@ struct FallbackDropDelegate: DropDelegate {
 struct TaskCardView: View {
     let task: TodoTask
     let isExpanded: Bool
-    @ObservedObject var storeVM: TodoStoreViewModel
+    let storeVM: TodoStoreViewModel
     var linkRules: [LinkRule] = []
     var autoAddSubtask: Bool = false
     let onToggleExpand: () -> Void
@@ -1095,7 +1139,7 @@ struct StatusDotView: View {
 struct SubtaskRowView: View {
     let subtask: Subtask
     let taskID: UUID
-    @ObservedObject var storeVM: TodoStoreViewModel
+    let storeVM: TodoStoreViewModel
     var linkRules: [LinkRule] = []
     @Binding var collapsedSubtasks: Set<String>
     var autoAddSubSubtask: Bool = false
@@ -1402,7 +1446,7 @@ struct SubSubtaskRowView: View {
     let subsubtask: SubSubtask
     let taskID: UUID
     let subtaskID: UUID
-    @ObservedObject var storeVM: TodoStoreViewModel
+    let storeVM: TodoStoreViewModel
     var linkRules: [LinkRule] = []
     var focusedItem: FocusedItem?
     var onFocus: ((FocusedItem) -> Void)?
@@ -1699,7 +1743,7 @@ struct AddItemTextField: NSViewRepresentable {
 struct AddSubSubtaskRow: View {
     let taskID: UUID
     let subtaskID: UUID
-    @ObservedObject var storeVM: TodoStoreViewModel
+    let storeVM: TodoStoreViewModel
     var autoActivate: Bool = false
     var onDismissed: (() -> Void)?
 
@@ -1769,7 +1813,7 @@ struct AddSubSubtaskRow: View {
 
 struct AddSubtaskRow: View {
     let taskID: UUID
-    @ObservedObject var storeVM: TodoStoreViewModel
+    let storeVM: TodoStoreViewModel
     var autoActivate: Bool = false
     var onActivated: (() -> Void)?
     var onDismissed: (() -> Void)?

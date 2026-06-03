@@ -28,6 +28,7 @@ final class PanelController: ObservableObject {
     }
 
     private var clickOutsideMonitor: Any?
+    private var panelKeyCommandMonitor: Any?
 
     func showPanel() {
         NotificationCenter.default.post(name: .panelDidShow, object: nil)
@@ -69,6 +70,7 @@ final class PanelController: ObservableObject {
         }
 
         startClickOutsideMonitor()
+        startPanelKeyCommandMonitor()
     }
 
     func clearChat() {
@@ -80,6 +82,7 @@ final class PanelController: ObservableObject {
         if let panel, panel.isVisible {
             NSApp.activate(ignoringOtherApps: true)
             panel.makeKeyAndOrderFront(nil)
+            startPanelKeyCommandMonitor()
         } else {
             showPanel()
         }
@@ -88,6 +91,7 @@ final class PanelController: ObservableObject {
     func hidePanel() {
         guard let panel = panel, panel.isVisible else { return }
         stopClickOutsideMonitor()
+        stopPanelKeyCommandMonitor()
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.15
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -112,6 +116,26 @@ final class PanelController: ObservableObject {
         if let monitor = clickOutsideMonitor {
             NSEvent.removeMonitor(monitor)
             clickOutsideMonitor = nil
+        }
+    }
+
+    private func startPanelKeyCommandMonitor() {
+        stopPanelKeyCommandMonitor()
+        panelKeyCommandMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            guard self.panel?.isKeyWindow == true else { return event }
+            guard event.modifierFlags.contains(.command) else { return event }
+            let ch = event.charactersIgnoringModifiers?.lowercased() ?? ""
+            guard ch == "f" else { return event }
+            self.viewModel.focusTaskSearch()
+            return nil
+        }
+    }
+
+    private func stopPanelKeyCommandMonitor() {
+        if let panelKeyCommandMonitor {
+            NSEvent.removeMonitor(panelKeyCommandMonitor)
+            self.panelKeyCommandMonitor = nil
         }
     }
 }

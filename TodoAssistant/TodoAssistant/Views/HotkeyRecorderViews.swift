@@ -96,23 +96,23 @@ struct HotkeyRecorderOverlay: NSViewRepresentable {
         }
     }
 
+    @MainActor
     final class Coordinator {
-        private var focusWorkItem: DispatchWorkItem?
+        private var focusTask: Task<Void, Never>?
 
         func cancelPendingFocusWork() {
-            focusWorkItem?.cancel()
-            focusWorkItem = nil
+            focusTask?.cancel()
+            focusTask = nil
         }
 
         fileprivate func scheduleStealFocus(from view: HotkeyRecorderNSView) {
             cancelPendingFocusWork()
-            let steal = { [weak view] in
+            view.stealKeyboardFocus()
+            focusTask = Task { @MainActor [weak view] in
+                try? await Task.sleep(nanoseconds: 60_000_000)
+                guard !Task.isCancelled else { return }
                 view?.stealKeyboardFocus()
             }
-            DispatchQueue.main.async { steal() }
-            let item = DispatchWorkItem { steal() }
-            focusWorkItem = item
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: item)
         }
     }
 }

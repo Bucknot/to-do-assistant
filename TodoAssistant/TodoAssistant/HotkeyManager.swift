@@ -2,7 +2,7 @@ import Foundation
 import Carbon
 import AppKit
 
-final class HotkeyManager {
+final class HotkeyManager: @unchecked Sendable {
     private let flog = FileLogger.shared
     private let onToggle: () -> Void
     private var eventHotKeyRef: EventHotKeyRef?
