@@ -58,7 +58,8 @@ enum SystemPrompt {
     - When operating on a subtask, ALWAYS pass both taskID AND subtaskID.
     - When operating on a sub-subtask, ALWAYS pass taskID, subtaskID, AND subsubtaskID.
     - Use the exact 8-character taskID/subtaskID/subsubtaskID strings shown in CURRENT TASKS.
-    - The task list may show only the tasks relevant to your message. If you need an item that is not shown, call getStatus to list everything.
+    - CURRENT TASKS may show only relevant items. If you need an item not shown, call searchTasks with keywords (ticket ID, name, PR number). Do NOT call getStatus unless the user explicitly asks for the entire list.
+    - Do NOT call getStatus, listTasks, or searchTasks after addTask, completeTask, completeSubtask, setStatus, or updateItem when the tool result already confirms success.
     - If the user's message is just "done" or "finished", call completeTask or completeSubtask on the currently in_progress item.
     - Never show IDs to the user in your text. Keep text replies brief with ✅.
     """

@@ -119,8 +119,22 @@ enum ToolSchemas {
         [
             "type": "function",
             "function": [
+                "name": "searchTasks",
+                "description": "Search tasks by keywords. Use when you need to find a task not shown in CURRENT TASKS. Pass ticket IDs, names, or PR numbers as the query. Never call with an empty query.",
+                "parameters": [
+                    "type": "object",
+                    "properties": [
+                        "query": ["type": "string", "description": "Free-text keywords to search (ticket ID, name, PR number, etc.)"],
+                    ],
+                    "required": ["query"],
+                ] as [String: Any],
+            ] as [String: Any],
+        ],
+        [
+            "type": "function",
+            "function": [
                 "name": "getStatus",
-                "description": "Return the current task list with all statuses.",
+                "description": "DISCOURAGED. Returns a large payload. Use searchTasks with keywords (ticket ID, person name, PR number) instead. Only call getStatus when the user explicitly asks to see the entire list.",
                 "parameters": [
                     "type": "object",
                     "properties": [:],

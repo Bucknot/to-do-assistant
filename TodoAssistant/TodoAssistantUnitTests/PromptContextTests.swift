@@ -107,4 +107,60 @@ final class PromptContextTests: XCTestCase {
         let dyn = SystemPrompt.dynamicContext(todoContext: "No active tasks. (3 completed)")
         XCTAssertTrue(dyn.contains("addTask"), "completed-only list is still treated as empty")
     }
+
+    // MARK: - searchTasksContext
+
+    func testSearchTasks_emptyQuery_returnsNil() {
+        let tasks = [task("AST-15436 create PR")]
+        XCTAssertNil(PromptContext.searchTasksContext(query: "", tasks: tasks))
+    }
+
+    func testSearchTasks_matchingKeyword_returnsOnlyMatchingTask() {
+        let t1 = task("AST-15436 create and review PR", subs: [sub("create PR"), sub("review PR")])
+        let t2 = task("unrelated standup meeting")
+        let result = PromptContext.searchTasksContext(query: "AST-15436", tasks: [t1, t2])!
+        XCTAssertTrue(result.contains("AST-15436"))
+        XCTAssertFalse(result.contains("standup"))
+    }
+
+    func testSearchTasks_matchingKeyword_expandsSubtasks() {
+        let t = task("AST-99 fix login", subs: [sub("write fix"), sub("add tests")])
+        let result = PromptContext.searchTasksContext(query: "AST-99 fix", tasks: [t])!
+        XCTAssertTrue(result.contains("write fix"))
+        XCTAssertTrue(result.contains("add tests"))
+    }
+
+    func testSearchTasks_noMatches_returnsNoMatchMessage() {
+        let tasks = [task("unrelated work")]
+        let result = PromptContext.searchTasksContext(query: "AST-99999", tasks: tasks)!
+        XCTAssertTrue(result.contains("No tasks matched"))
+        XCTAssertTrue(result.contains("AST-99999"))
+    }
+
+    func testSearchTasks_completedTasksExcluded() {
+        let t1 = task("AST-123 done task", .completed)
+        let t2 = task("AST-123 active task")
+        let result = PromptContext.searchTasksContext(query: "AST-123", tasks: [t1, t2])!
+        XCTAssertTrue(result.contains("active task"))
+        XCTAssertFalse(result.contains("done task"))
+    }
+
+    func testSearchTasks_capsAtMaxResults() {
+        let tasks = (0..<12).map { task("report AST-1 number \($0)", subs: [sub("detail \($0)")]) }
+        let result = PromptContext.searchTasksContext(query: "AST-1 report", tasks: tasks, maxResults: 5)!
+        let expandedCount = (0..<12).filter { result.contains("detail \($0)") }.count
+        XCTAssertLessThanOrEqual(expandedCount, 5)
+    }
+
+    func testSystemPrompt_staticRules_mentionsSearchTasks() {
+        XCTAssertTrue(SystemPrompt.staticRules.contains("searchTasks"),
+                      "static rules must guide model to use searchTasks, not getStatus")
+        XCTAssertFalse(SystemPrompt.staticRules.contains("call getStatus to list everything"),
+                       "old getStatus fallback guidance must be removed")
+    }
+
+    func testSystemPrompt_staticRules_discouragesPostMutationReads() {
+        XCTAssertTrue(SystemPrompt.staticRules.contains("Do NOT call getStatus"),
+                      "rules must discourage calling getStatus after mutations")
+    }
 }

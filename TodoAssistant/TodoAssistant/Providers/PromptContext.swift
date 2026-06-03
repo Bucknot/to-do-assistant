@@ -61,6 +61,32 @@ enum PromptContext {
         return lines.joined(separator: "\n")
     }
 
+    /// Keyword-filtered search result for the `searchTasks` tool.
+    /// Returns relevance-filtered, full-detail context for matching active tasks.
+    /// Empty query returns nil (caller should reject with error message).
+    static func searchTasksContext(query: String, tasks: [TodoTask], maxResults: Int = maxExpanded) -> String? {
+        let kw = keywords(from: query)
+        guard !kw.isEmpty else { return nil }
+
+        let active = tasks.filter { $0.status != .completed }
+        let matches = active
+            .map { ($0, relevanceScore(task: $0, keywords: kw)) }
+            .filter { $0.1 > 0 }
+            .sorted { $0.1 > $1.1 }
+            .prefix(maxResults)
+            .map { $0.0 }
+
+        if matches.isEmpty {
+            return "No tasks matched '\(query)'. Try different keywords or check CURRENT TASKS."
+        }
+
+        var lines: [String] = []
+        for t in matches {
+            lines += renderTask(t, detail: .full)
+        }
+        return lines.joined(separator: "\n")
+    }
+
     /// Full, unfiltered list — used by the `getStatus` tool and any "show everything" path.
     static func buildSummary(from tasks: [TodoTask]) -> String {
         if tasks.isEmpty { return "No tasks." }

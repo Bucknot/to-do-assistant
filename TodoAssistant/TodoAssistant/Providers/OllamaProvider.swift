@@ -245,7 +245,7 @@ actor OllamaProvider: ModelProvider {
     // MARK: - Tool execution (delegates to shared ToolExecutor)
 
     private func executeTool(name: String, arguments: [String: AnyCodable]) async -> String {
-        let plainArgs = arguments.mapValues { $0.value }
+        nonisolated(unsafe) let plainArgs = arguments.mapValues { $0.value }
         do {
             return try await toolExec.execute(name: name, arguments: plainArgs)
         } catch {
@@ -867,8 +867,15 @@ actor OllamaProvider: ModelProvider {
             ], required: ["taskID", "status"])
         )),
         OllamaTool(function: OllamaToolDef(
+            name: "searchTasks",
+            description: "Search tasks by keywords. Use when you need to find a task not shown in CURRENT TASKS. Pass ticket IDs, names, or PR numbers as the query. Never call with an empty query.",
+            parameters: .init(properties: [
+                "query": .init(type: "string", description: "Free-text keywords to search (ticket ID, name, PR number, etc.)"),
+            ], required: ["query"])
+        )),
+        OllamaTool(function: OllamaToolDef(
             name: "getStatus",
-            description: "Return the current task list with all statuses.",
+            description: "DISCOURAGED. Returns a large payload. Use searchTasks with keywords instead. Only call when the user explicitly asks for the entire list.",
             parameters: .init(properties: [:], required: [])
         )),
     ]

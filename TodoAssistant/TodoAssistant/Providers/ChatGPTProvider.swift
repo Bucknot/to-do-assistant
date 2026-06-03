@@ -52,7 +52,7 @@ actor ChatGPTProvider: ModelProvider {
         var messages = conversationMessages
 
         for iteration in 0..<Self.maxIterations {
-            let response = try await callAPI(messages: messages)
+            let response = try await callAPI(messages: messages, iteration: iteration)
 
             guard let choice = (response["choices"] as? [[String: Any]])?.first,
                   let message = choice["message"] as? [String: Any] else {
@@ -70,6 +70,9 @@ actor ChatGPTProvider: ModelProvider {
 
                     flog.info("\(kind.rawValue): tool call [\(iteration+1)]: \(name)", category: kind.rawValue)
                     let result = await executeTool(name: name, argumentsJSON: argsString)
+                    if result.count > 1500 {
+                        flog.warn("\(kind.rawValue): large tool result (\(result.count) chars) from \(name)", category: kind.rawValue)
+                    }
                     flog.info("\(kind.rawValue): tool result: \(result.prefix(120))", category: kind.rawValue)
                     messages.append([
                         "role": "tool",
@@ -98,7 +101,7 @@ actor ChatGPTProvider: ModelProvider {
 
     private static let maxRetryWait: TimeInterval = 60
 
-    private func callAPI(messages: [[String: Any]]) async throws -> [String: Any] {
+    private func callAPI(messages: [[String: Any]], iteration: Int = 0) async throws -> [String: Any] {
         var request = URLRequest(url: apiURL)
         request.httpMethod = "POST"
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
@@ -114,7 +117,9 @@ actor ChatGPTProvider: ModelProvider {
 
         var delay: TimeInterval = 5
         while true {
+            let t0 = CFAbsoluteTimeGetCurrent()
             let (data, httpResponse) = try await URLSession.shared.data(for: request)
+            let elapsed = CFAbsoluteTimeGetCurrent() - t0
             let status = (httpResponse as? HTTPURLResponse)?.statusCode ?? 0
 
             if status == 429 {
@@ -139,6 +144,11 @@ actor ChatGPTProvider: ModelProvider {
                 let text = String(data: data, encoding: .utf8) ?? "Unknown error"
                 throw ChatGPTError.apiError(text)
             }
+            flog.info(
+                String(format: "%@: chat/completions round %d done in %.2fs (%d messages in, %d bytes out)",
+                       kind.rawValue, iteration + 1, elapsed, messages.count, data.count),
+                category: kind.rawValue
+            )
             guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                 throw ChatGPTError.invalidResponse
             }

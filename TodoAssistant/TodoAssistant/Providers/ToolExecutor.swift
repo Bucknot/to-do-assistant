@@ -7,9 +7,18 @@ struct ToolExecutor: Sendable {
 
     // MARK: - Execute a tool call by name with dictionary arguments
 
+    private static let fullListTools: Set<String> = ["getStatus", "listTasks", "getTasks", "get_status", "list_tasks"]
+    private static let fullListThreshold = 2000
+
     func execute(name: String, arguments: [String: Any]) async throws -> String {
         let result = try await performExecute(name: name, arguments: arguments)
         ToolCallTelemetry.record(name: name, detail: result)
+        if Self.fullListTools.contains(name) || result.count > Self.fullListThreshold {
+            FileLogger.shared.warn(
+                "FULL_LIST_TOOL: \(name) returned \(result.count) chars — prefer searchTasks",
+                category: "ToolCall"
+            )
+        }
         return result
     }
 
@@ -211,12 +220,19 @@ struct ToolExecutor: Sendable {
             try await storeVM.setTaskStatus(taskID: taskID, status: status)
             return "Task status changed to \(statusStr)."
 
+        case "searchTasks", "search_tasks":
+            let query = Self.stringValue(arguments["query"]) ?? ""
+            let allTasks = try await storeVM.store.loadTasks()
+            if let result = PromptContext.searchTasksContext(query: query, tasks: allTasks) {
+                return result
+            }
+            return "Error: query is required. Pass keywords (ticket ID, name, PR number) to search tasks. Do NOT call searchTasks with an empty query."
+
         case "getStatus", "listTasks", "getTasks", "get_status", "list_tasks":
-            let summary = try await storeVM.promptSummary()
-            return "Current task list:\n\(summary)"
+            return "getStatus is deprecated. Use searchTasks with keywords (ticket ID, name, PR number) to find tasks. Full task dumps are disabled to reduce token usage."
 
         default:
-            return "Unknown tool: \(name). Only use: addTask, addSubtask, addSubSubtask, completeSubtask, completeTask, updateItem, setStatus, getStatus."
+            return "Unknown tool: \(name). Only use: addTask, addSubtask, addSubSubtask, completeSubtask, completeTask, updateItem, setStatus, searchTasks."
         }
     }
 
