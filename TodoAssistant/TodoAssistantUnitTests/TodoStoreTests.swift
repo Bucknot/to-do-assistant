@@ -169,4 +169,31 @@ final class TodoStoreTests: XCTestCase {
         let tasks = try await store.loadTasks()
         XCTAssertEqual(tasks.count, 0)
     }
+
+    func testAddSubtask_toCompletedTask_movesTaskToInProgress() async throws {
+        let task = try await store.addTask("KEDA rollout")
+        let sub1 = try await store.addSubtask(taskID: task.id, description: "merge PR #1")
+        let sub2 = try await store.addSubtask(taskID: task.id, description: "merge PR #2")
+        try await store.completeSubtask(taskID: task.id, subtaskID: sub1.id)
+        try await store.completeSubtask(taskID: task.id, subtaskID: sub2.id)
+        let afterComplete = try await store.loadTasks()
+        XCTAssertEqual(afterComplete.first?.status, .completed, "all subtasks done → task auto-completed")
+
+        try await store.addSubtask(taskID: task.id, description: "wait for perf tests")
+        let afterAdd = try await store.loadTasks()
+        XCTAssertEqual(afterAdd.first?.status, .inProgress,
+                       "adding open subtask to completed task must reactivate it")
+    }
+
+    func testAddSubSubtask_toCompletedTask_movesParentsToInProgress() async throws {
+        let task = try await store.addTask("deploy")
+        let sub = try await store.addSubtask(taskID: task.id, description: "run tests")
+        try await store.setTaskStatus(taskID: task.id, status: .completed)
+        try await store.addSubSubtask(taskID: task.id, subtaskID: sub.id, description: "add coverage check")
+        let afterAdd = try await store.loadTasks()
+        XCTAssertEqual(afterAdd.first?.status, .inProgress,
+                       "adding sub-subtask to completed task must reactivate it")
+        XCTAssertEqual(afterAdd.first?.subtasks.first?.status, .inProgress,
+                       "parent subtask must also be reactivated")
+    }
 }

@@ -94,7 +94,7 @@ actor TodoStore {
         }
         let sub = Subtask(id: UUID(), description: description, status: .open, createdAt: Date())
         tasks[idx].subtasks.append(sub)
-        if tasks[idx].status == .open {
+        if tasks[idx].status != .inProgress {
             tasks[idx].status = .inProgress
         }
         try save(tasks)
@@ -261,10 +261,10 @@ actor TodoStore {
         }
         let ss = SubSubtask(id: UUID(), description: description, status: .open, createdAt: Date())
         tasks[idx].subtasks[subIdx].subsubtasks.append(ss)
-        if tasks[idx].subtasks[subIdx].status == .open {
+        if tasks[idx].subtasks[subIdx].status != .inProgress {
             tasks[idx].subtasks[subIdx].status = .inProgress
         }
-        if tasks[idx].status == .open {
+        if tasks[idx].status != .inProgress {
             tasks[idx].status = .inProgress
         }
         try save(tasks)
@@ -364,28 +364,7 @@ actor TodoStore {
 
     /// Compact summary suitable for injecting into an LLM prompt context.
     func promptSummary() throws -> String {
-        let tasks = try loadTasks()
-        if tasks.isEmpty { return "No tasks." }
-        var lines: [String] = []
-        for t in tasks {
-            let shortTaskID = String(t.id.uuidString.prefix(8))
-            let progress = t.subtasks.isEmpty
-                ? ""
-                : " (\(t.subtasks.filter { $0.status == .completed }.count)/\(t.subtasks.count) done)"
-            lines.append("(taskID=\(shortTaskID)) \(t.description) [\(t.status.rawValue)]\(progress)")
-            for s in t.subtasks {
-                let shortSubID = String(s.id.uuidString.prefix(8))
-                let subProgress = s.subsubtasks.isEmpty
-                    ? ""
-                    : " (\(s.subsubtasks.filter { $0.status == .completed }.count)/\(s.subsubtasks.count) done)"
-                lines.append("  (taskID=\(shortTaskID), subtaskID=\(shortSubID)) \(s.description) [\(s.status.rawValue)]\(subProgress)")
-                for ss in s.subsubtasks {
-                    let shortSsubID = String(ss.id.uuidString.prefix(8))
-                    lines.append("    (taskID=\(shortTaskID), subtaskID=\(shortSubID), subsubtaskID=\(shortSsubID)) \(ss.description) [\(ss.status.rawValue)]")
-                }
-            }
-        }
-        return lines.joined(separator: "\n")
+        PromptContext.buildSummary(from: try loadTasks())
     }
 }
 
@@ -568,7 +547,10 @@ final class TodoStoreViewModel: ObservableObject {
     }
 
     func promptSummary() async throws -> String {
-        try await store.promptSummary()
+        if !tasks.isEmpty {
+            return PromptContext.buildSummary(from: tasks)
+        }
+        return try await store.promptSummary()
     }
 }
 
