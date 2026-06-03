@@ -7,7 +7,7 @@ actor FoundationModelProvider: ModelProvider {
     private let flog = FileLogger.shared
 
     private var session: LanguageModelSession?
-    private var isFirstPrompt = true
+    private var didRetryAfterGenerationError = false
 
     init(storeVM: TodoStoreViewModel) {
         self.storeVM = storeVM
@@ -20,42 +20,58 @@ actor FoundationModelProvider: ModelProvider {
     }
 
     func respond(to prompt: String, todoContext: String) async throws -> String {
+        let overallStart = CFAbsoluteTimeGetCurrent()
         if session == nil {
             session = makeSession()
-            isFirstPrompt = true
+            didRetryAfterGenerationError = false
             flog.info("Created new LanguageModelSession", category: "FM")
         }
 
+        // `todoContext` arrives pre-filtered (PanelContentView) and small, so we re-send it
+        // every turn. This keeps the on-device model in sync with tool mutations instead of
+        // relying on stale first-turn context.
         let fullPrompt: String
-        if isFirstPrompt {
+        if PromptContext.isEmptyContext(todoContext) {
+            fullPrompt = prompt
+            flog.info("FM: empty task list — sending prompt only", category: "FM")
+        } else {
             fullPrompt = """
                 Current todo list:
                 \(todoContext)
 
                 \(prompt)
                 """
-            isFirstPrompt = false
-        } else {
-            fullPrompt = prompt
+            flog.info("FM: prompt with \(todoContext.count) chars of todo context", category: "FM")
         }
 
-        flog.info("Prompt: \(fullPrompt.prefix(200))", category: "FM")
+        flog.info("FM prompt (\(fullPrompt.count) chars): \(fullPrompt.prefix(200))", category: "FM")
 
         do {
+            let inferStart = CFAbsoluteTimeGetCurrent()
             let response = try await session!.respond(to: fullPrompt)
-            flog.info("Response: \(response.content.prefix(200))", category: "FM")
+            flog.info(
+                String(format: "FM inference %.2fs, total %.2fs — response: %@",
+                       CFAbsoluteTimeGetCurrent() - inferStart,
+                       CFAbsoluteTimeGetCurrent() - overallStart,
+                       String(response.content.prefix(200))),
+                category: "FM"
+            )
             return response.content
         } catch let error as LanguageModelSession.GenerationError {
-            flog.warn("Generation error: \(error), resetting session", category: "FM")
+            guard !didRetryAfterGenerationError else {
+                flog.error("FM generation failed again after retry: \(error)", category: "FM")
+                throw error
+            }
+            didRetryAfterGenerationError = true
+            flog.warn("Generation error: \(error), resetting session (one retry)", category: "FM")
             session = nil
-            // Retry once with a fresh session + updated context
             return try await respond(to: prompt, todoContext: todoContext)
         }
     }
 
     func resetSession() async {
         session = nil
-        isFirstPrompt = true
+        didRetryAfterGenerationError = false
         flog.info("Session reset", category: "FM")
     }
 
@@ -114,6 +130,10 @@ actor FoundationModelProvider: ModelProvider {
             """
 
             """
+            SMALL TALK:
+            - For greetings or thanks only (e.g. "hi", "hello", "thanks"), reply in one short friendly sentence.
+            - Do NOT call tools for small talk.
+
             RULES:
             - NEVER show taskID/subtaskID/subsubtaskID numbers to the user. Always refer to items by name only.
             - If no matching item exists, tell the user honestly. Do NOT guess IDs.
