@@ -4,14 +4,15 @@ import Foundation
 enum SystemPrompt {
 
     static func build(todoContext: String) -> String {
-        let isEmpty = todoContext.trimmingCharacters(in: .whitespacesAndNewlines) == "No tasks."
+        let context = todoContext.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isEmpty = PromptContext.isEmptyContext(context)
 
         var prompt = """
         You manage a todo list by calling tools. You MUST call tools to make changes.
         Tasks can have subtasks, and subtasks can have sub-subtasks.
 
         CURRENT TASKS (use the exact taskID, subtaskID, and subsubtaskID UUID strings in tool calls):
-        \(todoContext)
+        \(context)
         """
 
         if isEmpty {
