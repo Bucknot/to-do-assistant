@@ -88,7 +88,9 @@ final class PanelViewModel: ObservableObject {
             do {
                 let (todoContext, provider) = try await Task { @MainActor [weak self] in
                     guard let self else { throw CancellationError() }
-                    let ctx = try await self.storeVM.promptSummary()
+                    // Build a small, relevance-filtered context for THIS message instead of
+                    // dumping the whole tree. storeVM.tasks is the in-memory source of truth.
+                    let ctx = PromptContext.contextForPrompt(userPrompt: prompt, tasks: self.storeVM.tasks)
                     let p = self.getOrCreateProvider()
                     return (ctx, p)
                 }.value
