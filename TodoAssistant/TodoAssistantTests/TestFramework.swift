@@ -8,6 +8,7 @@ enum TestCategory: String, CaseIterable, Sendable {
     case updateStatus       = "update_status"
     case multiEdit          = "multi_edit"
     case subSubtask         = "sub_subtask"
+    case multiStage         = "multi_stage"
 
     var displayName: String {
         switch self {
@@ -16,6 +17,7 @@ enum TestCategory: String, CaseIterable, Sendable {
         case .updateStatus:       return "Update Status"
         case .multiEdit:          return "Multi-Item Edit (one prompt)"
         case .subSubtask:         return "Sub-Sub-Tasks"
+        case .multiStage:         return "Multi-Stage Prompting"
         }
     }
 }
@@ -37,17 +39,37 @@ struct ValidationResult: Sendable {
 
 // MARK: - Test case
 
-/// A single end-to-end test: seed state → prompt → validate resulting store.
+/// A single end-to-end test: seed state → one or more prompts → validate resulting store.
 struct LLMTestCase: @unchecked Sendable {
     let id: String
     let name: String
     let category: TestCategory
-    /// Tasks written to a fresh temp store before the prompt is sent.
+    /// Tasks written to a fresh temp store before the first prompt is sent.
     let seedTasks: [TodoTask]
-    /// The natural-language prompt sent to the LLM.
-    let prompt: String
-    /// Given the final store state, returns whether the test passed.
+    /// All prompts sent to the LLM in sequence; each reloads the store before the next.
+    let prompts: [String]
+    /// Given the final store state after all prompts, returns whether the test passed.
     let validate: ([TodoTask]) -> ValidationResult
+
+    /// Convenience: the first prompt (used for backward-compat display in reports).
+    var prompt: String { prompts.first ?? "" }
+
+    init(
+        id: String,
+        name: String,
+        category: TestCategory,
+        seedTasks: [TodoTask] = [],
+        prompt: String,
+        additionalPrompts: [String] = [],
+        validate: @escaping ([TodoTask]) -> ValidationResult
+    ) {
+        self.id         = id
+        self.name       = name
+        self.category   = category
+        self.seedTasks  = seedTasks
+        self.prompts    = [prompt] + additionalPrompts
+        self.validate   = validate
+    }
 }
 
 // MARK: - Run results

@@ -37,6 +37,9 @@ EXECUTABLE="TodoAssistantTests"
 
 SDK_PATH="$(xcrun --show-sdk-path)"
 TARGET="arm64-apple-macosx26.0"
+SWIFT_PLUGIN_SERVER="$(xcrun --find swift-plugin-server)"
+SWIFT_PLUGIN_PATH="/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib/swift/host/plugins"
+SWIFT_EXTERNAL_PLUGIN_PATH="${SWIFT_PLUGIN_PATH}#${SWIFT_PLUGIN_SERVER}"
 
 # ── Colors ────────────────────────────────────────────────────────────────────
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; CYAN='\033[0;36m'; NC='\033[0m'
@@ -112,6 +115,7 @@ SHARED_SOURCES=(
     "$APP_SRC/Tools/SetStatusTool.swift"
     "$APP_SRC/Providers/ModelProvider.swift"
     "$APP_SRC/Providers/SystemPrompt.swift"
+    "$APP_SRC/Providers/PromptContext.swift"
     "$APP_SRC/Providers/ToolSchemas.swift"
     "$APP_SRC/Providers/ToolExecutor.swift"
     "$APP_SRC/Providers/APIKeyValidator.swift"
@@ -145,6 +149,7 @@ swiftc \
     -O \
     -target "$TARGET" \
     -sdk "$SDK_PATH" \
+    -external-plugin-path "$SWIFT_EXTERNAL_PLUGIN_PATH" \
     -framework Foundation \
     -framework AppKit \
     -framework SwiftUI \

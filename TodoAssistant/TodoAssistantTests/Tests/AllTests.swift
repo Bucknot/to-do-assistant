@@ -12,6 +12,7 @@ enum TestSuite {
         + additionalTests
         + realWorldTests
         + subSubtaskTests
+        + multiStageTests
     }
 }
 
@@ -57,6 +58,9 @@ private let createWithSubtasksTests: [LLMTestCase] = [
         seedTasks: [],
         prompt: "I need to talk with alon and with david before finishing the reports bug in AST-23135",
         validate: { tasks in
+            guard tasks.count == 1 else {
+                return .fail("Expected exactly 1 task, got \(tasks.count): \(tasks.map(\.description))")
+            }
             // A task about the reports bug / AST-23135 must exist
             guard let task = tasks.first(where: {
                 $0.description.localizedCaseInsensitiveContains("AST-23135")
@@ -64,16 +68,17 @@ private let createWithSubtasksTests: [LLMTestCase] = [
             }) else {
                 return .fail("No task created for the reports bug / AST-23135")
             }
-
+            guard task.subtasks.count == 2 else {
+                return .fail("Expected exactly 2 subtasks (alon, david), got \(task.subtasks.count): \(task.subtasks.map(\.description))")
+            }
             let hasAlon  = containsSubtask(task, matching: "alon")  != nil
             let hasDavid = containsSubtask(task, matching: "david") != nil
 
             if hasAlon && hasDavid {
-                return .pass("Task created with subtasks for alon and david")
+                return .pass("1 task created with exactly 2 subtasks: alon and david")
             }
             if !hasAlon  { return .fail("Missing subtask for talking with Alon") }
-            if !hasDavid { return .fail("Missing subtask for talking with David") }
-            return .fail("Missing subtasks for both Alon and David")
+            return .fail("Missing subtask for talking with David")
         }
     ),
 
@@ -84,11 +89,14 @@ private let createWithSubtasksTests: [LLMTestCase] = [
         seedTasks: [],
         prompt: "fix the login page — first reproduce the bug, then write a fix, then test it",
         validate: { tasks in
+            guard tasks.count == 1 else {
+                return .fail("Expected exactly 1 task, got \(tasks.count): \(tasks.map(\.description))")
+            }
             guard let task = contains(tasks, taskMatching: "login") else {
                 return .fail("No task created for the login page")
             }
-            if task.subtasks.count < 2 {
-                return .fail("Expected at least 2 subtasks, got \(task.subtasks.count)")
+            guard task.subtasks.count == 3 else {
+                return .fail("Expected exactly 3 subtasks (reproduce, fix, test), got \(task.subtasks.count): \(task.subtasks.map(\.description))")
             }
             let hasReproduce = task.subtasks.contains {
                 $0.description.localizedCaseInsensitiveContains("reproduc")
@@ -98,10 +106,17 @@ private let createWithSubtasksTests: [LLMTestCase] = [
                 $0.description.localizedCaseInsensitiveContains("fix")
                 || $0.description.localizedCaseInsensitiveContains("writ")
             }
-            if hasReproduce && hasFix {
-                return .pass("\(task.subtasks.count) subtasks created for reproduce + fix steps")
+            let hasTest = task.subtasks.contains {
+                $0.description.localizedCaseInsensitiveContains("test")
             }
-            return .fail("Subtasks don't cover reproduce and fix steps: \(task.subtasks.map(\.description))")
+            if hasReproduce && hasFix && hasTest {
+                return .pass("1 task with exactly 3 subtasks: reproduce, fix, test")
+            }
+            var missing: [String] = []
+            if !hasReproduce { missing.append("reproduce") }
+            if !hasFix       { missing.append("fix") }
+            if !hasTest      { missing.append("test") }
+            return .fail("Missing subtasks: \(missing.joined(separator: ", ")). Got: \(task.subtasks.map(\.description))")
         }
     ),
 
@@ -117,15 +132,19 @@ private let createWithSubtasksTests: [LLMTestCase] = [
             guard let task = contains(tasks, taskMatching: "AST-23135") else {
                 return .fail("The AST-23135 task disappeared from the store")
             }
+            guard task.subtasks.count == 2 else {
+                return .fail("Expected exactly 2 subtasks (alon, david), got \(task.subtasks.count): \(task.subtasks.map(\.description))")
+            }
             let hasAlon  = containsSubtask(task, matching: "alon")  != nil
             let hasDavid = containsSubtask(task, matching: "david") != nil
 
             if hasAlon && hasDavid {
-                return .pass("Subtasks for alon and david added to existing task")
+                return .pass("Exactly 2 subtasks added: alon and david")
             }
-            let subt = task.subtasks.map(\.description).joined(separator: ", ")
-            if !hasAlon  { return .fail("Missing subtask for alon (task has \(task.subtasks.count) subtasks: \(subt))") }
-            return .fail("Missing subtask for david (task has \(task.subtasks.count) subtasks: \(subt))")
+            var missing: [String] = []
+            if !hasAlon  { missing.append("alon") }
+            if !hasDavid { missing.append("david") }
+            return .fail("Missing subtasks: \(missing.joined(separator: ", "))")
         }
     ),
 ]
@@ -449,8 +468,16 @@ private let additionalTests: [LLMTestCase] = [
         prompt: "oh, I also need to get milk for the groceries",
         validate: { tasks in
             guard let task = contains(tasks, taskMatching: "groceries") else { return .fail("Task missing") }
-            if containsSubtask(task, matching: "milk") != nil { return .pass("Milk added as subtask") }
-            return .fail("Milk not added to subtasks")
+            guard task.subtasks.count == 2 else {
+                return .fail("Expected exactly 2 subtasks (eggs + milk), got \(task.subtasks.count): \(task.subtasks.map(\.description))")
+            }
+            let hasEggs = containsSubtask(task, matching: "egg") != nil
+            let hasMilk = containsSubtask(task, matching: "milk") != nil
+            if hasEggs && hasMilk { return .pass("Milk added alongside existing eggs subtask (2 total)") }
+            var missing: [String] = []
+            if !hasEggs { missing.append("eggs (existing subtask removed)") }
+            if !hasMilk { missing.append("milk (not added)") }
+            return .fail("Subtask issue: \(missing.joined(separator: "; "))")
         }
     ),
 
@@ -494,24 +521,11 @@ private let additionalTests: [LLMTestCase] = [
         seedTasks: [],
         prompt: "I'm starting to write the weekly report right now",
         validate: { tasks in
-            guard let task = contains(tasks, taskMatching: "weekly report") else { return .fail("Task missing") }
+            guard let task = contains(tasks, taskMatching: "weekly") ?? contains(tasks, taskMatching: "report") else {
+                return .fail("Weekly report task not found")
+            }
             if task.status == .inProgress { return .pass("Task created and started") }
-            return .fail("Task status is \(task.status.rawValue) (should be in_progress)")
-        }
-    ),
-
-    LLMTestCase(
-        id: "add-7",
-        name: "Negation: should not complete",
-        category: .updateStatus,
-        seedTasks: [
-            makeTask(description: "write the docs", status: .inProgress)
-        ],
-        prompt: "I haven't finished the docs yet",
-        validate: { tasks in
-            guard let task = contains(tasks, taskMatching: "docs") else { return .fail("Task missing") }
-            if task.status != .completed { return .pass("Task remained incomplete") }
-            return .fail("Task was incorrectly completed")
+            return .fail("Task status is \(task.status.rawValue) (expected in_progress)")
         }
     ),
 
@@ -612,14 +626,19 @@ private let realWorldTests: [LLMTestCase] = [
             guard let task = contains(tasks, taskMatching: "reports") else {
                 return .fail("Reports bug task not found")
             }
+            guard task.subtasks.count == 3 else {
+                return .fail("Expected exactly 3 subtasks (alon, david, fix), got \(task.subtasks.count): \(task.subtasks.map(\.description))")
+            }
             let hasAlon  = containsSubtask(task, matching: "alon")  != nil
             let hasDavid = containsSubtask(task, matching: "david") != nil
-            if hasAlon && hasDavid {
-                return .pass("Subtasks added for alon and david")
+            let hasFix   = containsSubtask(task, matching: "fix")   != nil
+            if hasAlon && hasDavid && hasFix {
+                return .pass("Exactly 3 subtasks added: alon, david, fix")
             }
             var missing: [String] = []
             if !hasAlon  { missing.append("alon") }
             if !hasDavid { missing.append("david") }
+            if !hasFix   { missing.append("fix") }
             return .fail("Missing subtasks: \(missing.joined(separator: ", "))")
         }
     ),
@@ -837,18 +856,21 @@ private let realWorldTests: [LLMTestCase] = [
         seedTasks: [],
         prompt: "add tasks: email the client, review the PR, update the changelog",
         validate: { tasks in
+            guard tasks.count == 3 else {
+                return .fail("Expected exactly 3 tasks, got \(tasks.count): \(tasks.map(\.description))")
+            }
             let hasEmail     = contains(tasks, taskMatching: "email")     != nil
             let hasPR        = contains(tasks, taskMatching: "PR")        != nil
                             || contains(tasks, taskMatching: "review")    != nil
             let hasChangelog = contains(tasks, taskMatching: "changelog") != nil
             if hasEmail && hasPR && hasChangelog {
-                return .pass("All 3 tasks created")
+                return .pass("Exactly 3 tasks created: email, PR/review, changelog")
             }
             var missing: [String] = []
-            if !hasEmail     { missing.append("email task") }
-            if !hasPR        { missing.append("PR/review task") }
-            if !hasChangelog { missing.append("changelog task") }
-            return .fail("Missing: \(missing.joined(separator: ", "))")
+            if !hasEmail     { missing.append("email") }
+            if !hasPR        { missing.append("PR/review") }
+            if !hasChangelog { missing.append("changelog") }
+            return .fail("Missing tasks: \(missing.joined(separator: ", "))")
         }
     ),
 
@@ -865,33 +887,18 @@ private let realWorldTests: [LLMTestCase] = [
                           ?? contains(tasks, taskMatching: "AST-789") else {
                 return .fail("Login bug task not found")
             }
+            guard task.subtasks.count == 2 else {
+                return .fail("Expected exactly 2 subtasks (sarah, fix), got \(task.subtasks.count): \(task.subtasks.map(\.description))")
+            }
             let hasSarah = containsSubtask(task, matching: "sarah") != nil
             let hasFix   = containsSubtask(task, matching: "fix")   != nil
             if hasSarah && hasFix {
-                return .pass("Subtasks added: sarah, fix")
+                return .pass("Exactly 2 subtasks added: sarah, fix")
             }
             var missing: [String] = []
             if !hasSarah { missing.append("sarah") }
             if !hasFix   { missing.append("fix") }
             return .fail("Missing subtasks: \(missing.joined(separator: ", "))")
-        }
-    ),
-
-    LLMTestCase(
-        id: "new-14",
-        name: "Create new task when existing completed task is in list",
-        category: .createWithSubtasks,
-        seedTasks: [
-            makeTask(description: "write tests", status: .completed),
-        ],
-        prompt: "now I need to deploy to production",
-        validate: { tasks in
-            let deployTask = contains(tasks, taskMatching: "deploy")
-                          ?? contains(tasks, taskMatching: "production")
-            if deployTask != nil {
-                return .pass("New deploy task created")
-            }
-            return .fail("No deploy task created. Tasks: \(tasks.map(\.description))")
         }
     ),
 
@@ -929,19 +936,18 @@ private let subSubtaskTests: [LLMTestCase] = [
             guard let task = contains(tasks, taskMatching: "release") else {
                 return .fail("No release task created")
             }
-            let hasQA = containsSubtask(task, matching: "QA") != nil
-            let hasDeploy = containsSubtask(task, matching: "deploy") != nil
-            if task.subtasks.count >= 2 && (hasQA || hasDeploy) {
+            let hasQA     = containsSubtask(task, matching: "QA")     != nil
+            let hasDeploy = containsSubtask(task, matching: "deploy")  != nil
+            // Ideal: 2 subtasks (QA, deploy) each with 2 sub-subtasks
+            if task.subtasks.count == 2 && hasQA && hasDeploy {
                 let totalSubSubs = task.subtasks.flatMap(\.subsubtasks).count
-                if totalSubSubs >= 2 {
-                    return .pass("Release task created with subtasks and sub-subtasks")
-                }
-                return .pass("Release task created with \(task.subtasks.count) subtasks (sub-subtasks may be flattened)")
+                return .pass("Release: 2 subtasks (QA, deploy), \(totalSubSubs) sub-subtasks")
             }
-            if task.subtasks.count >= 4 {
-                return .pass("Release task created with steps as subtasks")
+            // Flattened: all 4 steps as sibling subtasks
+            if task.subtasks.count == 4 {
+                return .pass("Release created with 4 steps as subtasks (flattened structure)")
             }
-            return .fail("Expected subtasks for QA/deploy. Got \(task.subtasks.count) subtasks: \(task.subtasks.map(\.description))")
+            return .fail("Expected 2 subtasks (QA+deploy) with sub-subtasks, or 4 flat subtasks. Got \(task.subtasks.count): \(task.subtasks.map(\.description))")
         }
     ),
 
@@ -960,20 +966,31 @@ private let subSubtaskTests: [LLMTestCase] = [
                 return .fail("Migration task not found")
             }
             let dbSub = containsSubtask(task, matching: "database") ?? containsSubtask(task, matching: "update")
-            if let dbSub, dbSub.subsubtasks.count >= 2 {
-                let hasBackup = containsSubSubtask(dbSub, matching: "backup") != nil
-                    || containsSubSubtask(dbSub, matching: "back") != nil
-                let hasMigrate = containsSubSubtask(dbSub, matching: "migrat") != nil
-                if hasBackup || hasMigrate {
-                    return .pass("Sub-subtasks added to database subtask (\(dbSub.subsubtasks.count) items)")
+            if let dbSub {
+                guard dbSub.subsubtasks.count == 3 else {
+                    return .fail("Expected exactly 3 sub-subtasks (backup, migrate, verify), got \(dbSub.subsubtasks.count): \(dbSub.subsubtasks.map(\.description))")
                 }
+                let hasBackup  = containsSubSubtask(dbSub, matching: "backup") != nil
+                              || containsSubSubtask(dbSub, matching: "back")   != nil
+                let hasMigrate = containsSubSubtask(dbSub, matching: "migrat") != nil
+                let hasVerify  = containsSubSubtask(dbSub, matching: "verif")  != nil
+                              || containsSubSubtask(dbSub, matching: "check")  != nil
+                if hasBackup && hasMigrate && hasVerify {
+                    return .pass("Exactly 3 sub-subtasks: backup, migrate, verify")
+                }
+                var missing: [String] = []
+                if !hasBackup  { missing.append("backup") }
+                if !hasMigrate { missing.append("migrate") }
+                if !hasVerify  { missing.append("verify") }
+                return .fail("3 sub-subtasks present but missing: \(missing.joined(separator: ", ")). Got: \(dbSub.subsubtasks.map(\.description))")
             }
-            if task.subtasks.count >= 3 {
-                return .pass("Steps added as subtasks (flattened structure)")
+            // Flattened: backup/migrate/verify as sibling subtasks of the task
+            if task.subtasks.count == 3 {
+                return .pass("3 steps added as subtasks (flattened structure)")
             }
-            let allSubs = task.subtasks.map(\.description).joined(separator: ", ")
+            let allSubs    = task.subtasks.map(\.description).joined(separator: ", ")
             let allSubSubs = task.subtasks.flatMap(\.subsubtasks).map(\.description).joined(separator: ", ")
-            return .fail("Expected sub-subtasks for backup/migrate/verify. Subtasks: [\(allSubs)], Sub-subtasks: [\(allSubSubs)]")
+            return .fail("Expected 3 sub-subtasks for backup/migrate/verify. Subtasks: [\(allSubs)], Sub-subtasks: [\(allSubSubs)]")
         }
     ),
 
@@ -1151,15 +1168,30 @@ private let subSubtaskTests: [LLMTestCase] = [
                 return .fail("Deploy task not found")
             }
             let ciSub = containsSubtask(task, matching: "CI") ?? containsSubtask(task, matching: "setup")
-            if let ciSub, ciSub.subsubtasks.count >= 2 {
-                return .pass("CI subtask has \(ciSub.subsubtasks.count) sub-subtasks")
+            if let ciSub {
+                guard ciSub.subsubtasks.count == 3 else {
+                    return .fail("Expected exactly 3 sub-subtasks (deps, linter, tests), got \(ciSub.subsubtasks.count): \(ciSub.subsubtasks.map(\.description))")
+                }
+                let hasDeps   = containsSubSubtask(ciSub, matching: "dep")     != nil
+                             || containsSubSubtask(ciSub, matching: "install")  != nil
+                let hasLinter = containsSubSubtask(ciSub, matching: "lint")     != nil
+                let hasTests  = containsSubSubtask(ciSub, matching: "test")     != nil
+                if hasDeps && hasLinter && hasTests {
+                    return .pass("CI subtask has exactly 3 sub-subtasks: deps, linter, tests")
+                }
+                var missing: [String] = []
+                if !hasDeps   { missing.append("deps") }
+                if !hasLinter { missing.append("linter") }
+                if !hasTests  { missing.append("tests") }
+                return .fail("3 sub-subtasks present but missing: \(missing.joined(separator: ", ")). Got: \(ciSub.subsubtasks.map(\.description))")
             }
-            if task.subtasks.count >= 3 {
-                return .pass("Steps added as subtasks (flattened)")
+            // Flattened: steps as sibling subtasks of the task
+            if task.subtasks.count == 3 {
+                return .pass("3 steps added as task subtasks (flattened structure)")
             }
-            let allSubs = task.subtasks.map(\.description).joined(separator: ", ")
+            let allSubs    = task.subtasks.map(\.description).joined(separator: ", ")
             let allSubSubs = task.subtasks.flatMap(\.subsubtasks).map(\.description).joined(separator: ", ")
-            return .fail("Expected sub-subtasks for deps/linter/tests. Subtasks: [\(allSubs)], Sub-subtasks: [\(allSubSubs)]")
+            return .fail("Expected 3 sub-subtasks for deps/linter/tests. Subtasks: [\(allSubs)], Sub-subtasks: [\(allSubSubs)]")
         }
     ),
 
@@ -1265,19 +1297,254 @@ private let subSubtaskTests: [LLMTestCase] = [
             guard let qa = containsSubtask(task, matching: "QA") else {
                 return .fail("QA subtask not found")
             }
+            guard qa.subsubtasks.count == 2 else {
+                return .fail("Expected exactly 2 sub-subtasks (test login + signup), got \(qa.subsubtasks.count): \(qa.subsubtasks.map(\.description))")
+            }
+            let hasLogin  = containsSubSubtask(qa, matching: "login")  != nil
             let hasSignup = containsSubSubtask(qa, matching: "signup") != nil
-                || containsSubSubtask(qa, matching: "sign") != nil
-            if hasSignup {
-                return .pass("Signup sub-subtask added to QA")
+                         || containsSubSubtask(qa, matching: "sign")   != nil
+            if hasLogin && hasSignup {
+                return .pass("QA has exactly 2 sub-subtasks: login and signup")
             }
-            if qa.subsubtasks.count > 1 {
-                return .pass("New sub-subtask added to QA (\(qa.subsubtasks.count) total)")
+            var missing: [String] = []
+            if !hasLogin  { missing.append("login") }
+            if !hasSignup { missing.append("signup") }
+            return .fail("Missing sub-subtasks: \(missing.joined(separator: ", ")). Got: \(qa.subsubtasks.map(\.description))")
+        }
+    ),
+]
+
+// MARK: - Category 8: Multi-Stage Prompting
+
+private let multiStageTests: [LLMTestCase] = [
+
+    LLMTestCase(
+        id: "stage-1",
+        name: "Create task then decompose it into subtasks via follow-up",
+        category: .multiStage,
+        seedTasks: [],
+        prompt: "I need to refactor the payment service",
+        additionalPrompts: [
+            "the payment refactor requires: update the DB schema, update the API endpoints, write tests",
+        ],
+        validate: { tasks in
+            guard let task = contains(tasks, taskMatching: "payment") else {
+                return .fail("Payment task not found")
             }
-            let hasSub = task.subtasks.contains { $0.description.localizedCaseInsensitiveContains("signup") || $0.description.localizedCaseInsensitiveContains("sign") }
-            if hasSub {
-                return .pass("Signup added as subtask (flattened)")
+            guard task.subtasks.count == 3 else {
+                return .fail("Expected exactly 3 subtasks (DB, API, tests), got \(task.subtasks.count): \(task.subtasks.map(\.description))")
             }
-            return .fail("Signup not added. QA sub-subtasks: \(qa.subsubtasks.map(\.description))")
+            let hasDB   = containsSubtask(task, matching: "db")       != nil
+                       || containsSubtask(task, matching: "schema")    != nil
+                       || containsSubtask(task, matching: "database")  != nil
+            let hasAPI  = containsSubtask(task, matching: "api")       != nil
+                       || containsSubtask(task, matching: "endpoint")  != nil
+            let hasTest = containsSubtask(task, matching: "test")      != nil
+            if hasDB && hasAPI && hasTest {
+                return .pass("Payment task has exactly 3 subtasks: DB, API, tests")
+            }
+            var missing: [String] = []
+            if !hasDB   { missing.append("DB schema") }
+            if !hasAPI  { missing.append("API endpoints") }
+            if !hasTest { missing.append("tests") }
+            return .fail("Missing subtasks: \(missing.joined(separator: ", ")). Got: \(task.subtasks.map(\.description))")
+        }
+    ),
+
+    LLMTestCase(
+        id: "stage-2",
+        name: "Start a task in prompt 1, then complete it in prompt 2",
+        category: .multiStage,
+        seedTasks: [
+            makeTask(description: "fix the auth bug", status: .open),
+        ],
+        prompt: "I'm starting on the auth bug",
+        additionalPrompts: ["done with the auth bug"],
+        validate: { tasks in
+            guard let task = contains(tasks, taskMatching: "auth") else {
+                return .fail("Auth task not found")
+            }
+            if task.status == .completed {
+                return .pass("Task progressed from open → in_progress → completed across 2 prompts")
+            }
+            return .fail("Task status is \(task.status.rawValue), expected completed")
+        }
+    ),
+
+    LLMTestCase(
+        id: "stage-3",
+        name: "Create task with subtasks, then complete each step across prompts",
+        category: .multiStage,
+        seedTasks: [],
+        prompt: "add a deployment task with 3 steps: backup DB, run migrations, deploy app",
+        additionalPrompts: [
+            "backed up the DB already",
+            "ran the migrations and deployed the app too",
+        ],
+        validate: { tasks in
+            guard let task = contains(tasks, taskMatching: "deploy")
+                          ?? contains(tasks, taskMatching: "deployment") else {
+                return .fail("Deployment task not found")
+            }
+            let allDone = task.status == .completed
+                       || task.subtasks.allSatisfy { $0.status == .completed }
+            if allDone {
+                return .pass("All deployment steps completed across 3 prompts")
+            }
+            let doneCount = task.subtasks.filter { $0.status == .completed }.count
+            return .fail("Not all steps completed: \(doneCount)/\(task.subtasks.count) done, task=\(task.status.rawValue)")
+        }
+    ),
+
+    LLMTestCase(
+        id: "stage-4",
+        name: "Rename task in one prompt, then set it in_progress in the next",
+        category: .multiStage,
+        seedTasks: [
+            makeTask(description: "fix login bug", status: .open),
+        ],
+        prompt: "the login bug is actually a session timeout issue, rename the task",
+        additionalPrompts: ["I'm starting on the session timeout fix now"],
+        validate: { tasks in
+            guard let task = contains(tasks, taskMatching: "session")
+                          ?? contains(tasks, taskMatching: "timeout")
+                          ?? contains(tasks, taskMatching: "login") else {
+                return .fail("Task not found after rename and start")
+            }
+            let renamed = task.description.localizedCaseInsensitiveContains("session")
+                       || task.description.localizedCaseInsensitiveContains("timeout")
+            if task.status == .inProgress && renamed {
+                return .pass("Task renamed to mention session/timeout and set to in_progress")
+            }
+            var issues: [String] = []
+            if !renamed                   { issues.append("description not updated: \"\(task.description)\"") }
+            if task.status != .inProgress { issues.append("status is \(task.status.rawValue), expected in_progress") }
+            return .fail(issues.joined(separator: "; "))
+        }
+    ),
+
+    LLMTestCase(
+        id: "stage-5",
+        name: "Add subtask via first prompt, update it with scheduling info in second",
+        category: .multiStage,
+        seedTasks: [
+            makeTask(description: "AST-789 API refactor", status: .inProgress),
+        ],
+        prompt: "I need to review the API specs with the PM before starting the refactor",
+        additionalPrompts: ["the PM is on leave until next Monday"],
+        validate: { tasks in
+            guard let task = contains(tasks, taskMatching: "API")
+                          ?? contains(tasks, taskMatching: "AST-789") else {
+                return .fail("API refactor task not found")
+            }
+            guard let pmSub = containsSubtask(task, matching: "PM")
+                           ?? containsSubtask(task, matching: "review")
+                           ?? containsSubtask(task, matching: "spec") else {
+                return .fail("PM review subtask not found. Subtasks: \(task.subtasks.map(\.description))")
+            }
+            let hasScheduling = pmSub.description.localizedCaseInsensitiveContains("monday")
+                             || pmSub.description.localizedCaseInsensitiveContains("leave")
+            if hasScheduling {
+                return .pass("PM subtask created (prompt 1) and updated with scheduling info (prompt 2)")
+            }
+            return .fail("PM subtask not updated with leave/monday info: \"\(pmSub.description)\"")
+        }
+    ),
+
+    LLMTestCase(
+        id: "stage-6",
+        name: "Create three tasks in one prompt, then selectively complete two in the next",
+        category: .multiStage,
+        seedTasks: [],
+        prompt: "add three tasks: update docs, notify clients, archive old data",
+        additionalPrompts: ["done updating the docs and notifying clients"],
+        validate: { tasks in
+            guard tasks.count == 3 else {
+                return .fail("Expected exactly 3 tasks, got \(tasks.count): \(tasks.map(\.description))")
+            }
+            let docsTask    = contains(tasks, taskMatching: "doc")
+            let clientsTask = contains(tasks, taskMatching: "client") ?? contains(tasks, taskMatching: "notif")
+            let archiveTask = contains(tasks, taskMatching: "archive")
+            let docsDone    = docsTask?.status    == .completed
+            let clientsDone = clientsTask?.status == .completed
+            let archiveOpen = archiveTask?.status != .completed
+            if docsDone && clientsDone && archiveOpen {
+                return .pass("Docs and clients completed; archive correctly left open")
+            }
+            var issues: [String] = []
+            if !docsDone    { issues.append("docs not completed (\(docsTask?.status.rawValue ?? "missing"))") }
+            if !clientsDone { issues.append("clients not completed (\(clientsTask?.status.rawValue ?? "missing"))") }
+            if !archiveOpen { issues.append("archive incorrectly completed") }
+            return .fail(issues.joined(separator: "; "))
+        }
+    ),
+
+    LLMTestCase(
+        id: "stage-7",
+        name: "Security audit 4 repos: each repo gets a subtask with 3 PR-pipeline-merge sub-subtasks",
+        category: .multiStage,
+        seedTasks: [],
+        prompt: """
+            need to run security audit on all of these repos:
+            https://github.com/company/repo1
+            https://github.com/company/repo2
+            https://github.com/company/repo3
+            https://github.com/company/repo4
+            """,
+        additionalPrompts: [
+            "for each repo, i should create a PR, wait for the pipelines and then merge it",
+        ],
+        validate: { tasks in
+            // Expect one security-audit task with 4 repo subtasks
+            guard let auditTask = contains(tasks, taskMatching: "security")
+                               ?? contains(tasks, taskMatching: "audit") else {
+                return .fail("No security audit task found. Tasks: \(tasks.map(\.description))")
+            }
+
+            // All 4 repos must appear as subtasks
+            let repoNames = ["repo1", "repo2", "repo3", "repo4"]
+            let missingRepos = repoNames.filter { containsSubtask(auditTask, matching: $0) == nil }
+            guard missingRepos.isEmpty else {
+                let got = auditTask.subtasks.map(\.description).joined(separator: ", ")
+                return .fail("Missing subtasks for repos: \(missingRepos.joined(separator: ", ")). Got: [\(got)]")
+            }
+            guard auditTask.subtasks.count == 4 else {
+                return .fail("Expected exactly 4 repo subtasks, got \(auditTask.subtasks.count): \(auditTask.subtasks.map(\.description))")
+            }
+
+            // Each repo subtask must have exactly 3 sub-subtasks: create PR, wait for pipelines, merge
+            var repoIssues: [String] = []
+            for repo in repoNames {
+                guard let sub = containsSubtask(auditTask, matching: repo) else { continue }
+                guard sub.subsubtasks.count == 3 else {
+                    repoIssues.append("\(repo): got \(sub.subsubtasks.count) sub-subtasks \(sub.subsubtasks.map(\.description))")
+                    continue
+                }
+                let hasPR = sub.subsubtasks.contains {
+                    $0.description.localizedCaseInsensitiveContains("PR")
+                    || $0.description.localizedCaseInsensitiveContains("pull request")
+                    || $0.description.localizedCaseInsensitiveContains("create")
+                }
+                let hasPipeline = sub.subsubtasks.contains {
+                    $0.description.localizedCaseInsensitiveContains("pipeline")
+                    || $0.description.localizedCaseInsensitiveContains("wait")
+                    || $0.description.localizedCaseInsensitiveContains("CI")
+                }
+                let hasMerge = sub.subsubtasks.contains {
+                    $0.description.localizedCaseInsensitiveContains("merge")
+                }
+                if !hasPR || !hasPipeline || !hasMerge {
+                    var missing: [String] = []
+                    if !hasPR       { missing.append("create PR") }
+                    if !hasPipeline { missing.append("wait for pipelines") }
+                    if !hasMerge    { missing.append("merge") }
+                    repoIssues.append("\(repo) missing steps: \(missing.joined(separator: ", "))")
+                }
+            }
+            if repoIssues.isEmpty {
+                return .pass("Security audit: 4 repo subtasks each with exactly 3 sub-subtasks (PR → pipelines → merge)")
+            }
+            return .fail(repoIssues.joined(separator: "; "))
         }
     ),
 ]

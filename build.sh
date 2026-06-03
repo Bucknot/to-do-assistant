@@ -35,6 +35,9 @@ RESOURCES_DIR="$CONTENTS/Resources"
 
 SDK_PATH="$(xcrun --show-sdk-path)"
 TARGET="arm64-apple-macosx26.0"
+SWIFT_PLUGIN_SERVER="$(xcrun --find swift-plugin-server)"
+SWIFT_PLUGIN_PATH="/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib/swift/host/plugins"
+SWIFT_EXTERNAL_PLUGIN_PATH="${SWIFT_PLUGIN_PATH}#${SWIFT_PLUGIN_SERVER}"
 
 # ─── Colors ──────────────────────────────────────────────────────────────────
 RED='\033[0;31m'
@@ -82,6 +85,7 @@ SWIFT_FILES=(
     "$SWIFT_SRC_DIR/Tools/UpdateTool.swift"
     "$SWIFT_SRC_DIR/Tools/SetStatusTool.swift"
     "$SWIFT_SRC_DIR/Services/KeychainStore.swift"
+    "$SWIFT_SRC_DIR/Providers/PromptContext.swift"
     "$SWIFT_SRC_DIR/Providers/SystemPrompt.swift"
     "$SWIFT_SRC_DIR/Providers/ToolSchemas.swift"
     "$SWIFT_SRC_DIR/Providers/ModelProvider.swift"
@@ -128,6 +132,7 @@ swiftc \
     -whole-module-optimization \
     -target "$TARGET" \
     -sdk "$SDK_PATH" \
+    -external-plugin-path "$SWIFT_EXTERNAL_PLUGIN_PATH" \
     -framework Carbon \
     -framework Network \
     -framework FoundationModels \
@@ -205,7 +210,7 @@ if [ "$SIGN_IDENTITY" = "-" ]; then
 else
     step "Code-signing with identity: $SIGN_IDENTITY…"
 fi
-codesign --force --deep --sign "$SIGN_IDENTITY" --options runtime "$APP_BUNDLE" 2>&1
+codesign --force --deep --sign "$SIGN_IDENTITY" --options runtime --entitlements "$PROJECT_ROOT/TodoAssistant/TodoAssistant/TodoAssistant.entitlements" "$APP_BUNDLE" 2>&1
 ok "App signed"
 
 # ─── Step 5: Notarize (Developer ID builds only) ─────────────────────────────

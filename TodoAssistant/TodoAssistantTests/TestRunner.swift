@@ -85,13 +85,13 @@ final class TestRunner {
 
             // ── Build a fresh provider bound to this store ───────────────────
             let provider    = providerFactory(storeVM)
-            let todoContext = try await store.promptSummary()
-
-            // ── Send the prompt ──────────────────────────────────────────────
-            let response = try await provider.respond(to: testCase.prompt, todoContext: todoContext)
-
-            // ── Reload and validate ──────────────────────────────────────────
-            await storeVM.reload()
+            // ── Send prompt(s) sequentially ─────────────────────────────────
+            var response = ""
+            for prompt in testCase.prompts {
+                let todoContext = try await store.promptSummary()
+                response = try await provider.respond(to: prompt, todoContext: todoContext)
+                await storeVM.reload()
+            }
             let finalTasks = storeVM.tasks
             let validation = testCase.validate(finalTasks)
 

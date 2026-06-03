@@ -55,7 +55,14 @@ enum ReportGenerator {
                 let icon = healthEmoji(result.passRate)
                 lines.append("#### \(icon) \(result.testCase.name) — \(pct(result.passRate))")
                 lines.append("")
-                lines.append("**Prompt:** `\(result.testCase.prompt)`")
+                if result.testCase.prompts.count == 1 {
+                    lines.append("**Prompt:** `\(result.testCase.prompt)`")
+                } else {
+                    let steps = result.testCase.prompts.enumerated()
+                        .map { "Step \($0.offset + 1): `\($0.element)`" }
+                        .joined(separator: "  \n")
+                    lines.append("**Prompts:**  \n\(steps)")
+                }
                 lines.append("")
                 lines.append("| Run | Result | Duration | Detail |")
                 lines.append("|---|---|---|---|")
@@ -228,7 +235,7 @@ enum ReportGenerator {
                 "id":        agg.testCase.id,
                 "name":      agg.testCase.name,
                 "category":  agg.testCase.category.rawValue,
-                "prompt":    agg.testCase.prompt,
+                "prompts":   agg.testCase.prompts,
                 "pass_rate": agg.passRate,
                 "runs":      runsArr,
             ])
