@@ -27,11 +27,12 @@ struct ToolExecutor: Sendable {
         case "addTask":
             let desc = Self.stringValue(arguments["taskDescription"]) ?? ""
             let task = try await storeVM.addTask(desc)
+            let shortID = String(task.id.uuidString.prefix(8))
             if let subs = arguments["subtasks"] as? [String] {
                 for sub in subs {
                     try await storeVM.addSubtask(taskID: task.id, description: sub)
                 }
-                return "Task '\(desc)' created with \(subs.count) subtask(s)."
+                return "Task '\(desc)' created with \(subs.count) subtask(s). taskID=\(shortID)"
             }
             if let subs = arguments["subtasks"] as? [Any] {
                 for sub in subs {
@@ -39,9 +40,9 @@ struct ToolExecutor: Sendable {
                         try await storeVM.addSubtask(taskID: task.id, description: s)
                     }
                 }
-                return "Task '\(desc)' created with \(subs.count) subtask(s)."
+                return "Task '\(desc)' created with \(subs.count) subtask(s). taskID=\(shortID)"
             }
-            return "Task '\(desc)' created."
+            return "Task '\(desc)' created. taskID=\(shortID)"
 
         case "addSubtask":
             let allTasks = try await storeVM.store.loadTasks()

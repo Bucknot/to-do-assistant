@@ -21,7 +21,7 @@ enum SystemPrompt {
 
     CASE 2 — User STARTED something (e.g. "I'm working on X", "started Y", "starting on X"):
     → If the task ALREADY EXISTS in CURRENT TASKS: Call setStatus with taskID and status="in_progress"
-    → If the task does NOT EXIST in CURRENT TASKS: Call addTask to create it, then call setStatus with status="in_progress"
+    → If the task does NOT EXIST in CURRENT TASKS: Call addTask to create it; the result includes taskID=XXXXXXXX — use that ID directly to call setStatus with status="in_progress". Do NOT call searchTasks to find the ID.
     → IMPORTANT: Do NOT use setStatus to mark things as complete. ALWAYS use completeTask or completeSubtask for finishing things.
 
     CASE 3 — User has NEW INFO about an existing item (e.g. "X won't be available until Y", "X needs to cover Y"):

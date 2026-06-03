@@ -24,6 +24,7 @@ final class PanelViewModel: ObservableObject {
     @Published var isLoading = false
     @Published var errorMessage: String?
     @Published var shouldFocusInput = false
+    @Published var focusSearchTrigger = false
 
     let storeVM: TodoStoreViewModel
 
@@ -39,7 +40,12 @@ final class PanelViewModel: ObservableObject {
 
     private static let toolTraceSkipNames: Set<String> = [
         "getStatus", "listTasks", "getTasks", "get_status", "list_tasks",
+        "searchTasks", "search_tasks",
     ]
+
+    func focusTaskSearch() {
+        focusSearchTrigger = true
+    }
 
     init(storeVM: TodoStoreViewModel) {
         self.storeVM = storeVM
@@ -53,7 +59,10 @@ final class PanelViewModel: ObservableObject {
                 guard self.isLoading else { return }
                 let name = (note.userInfo?["name"] as? String) ?? "tool"
                 guard !Self.toolTraceSkipNames.contains(name) else { return }
-                let detail = (note.userInfo?["detail"] as? String) ?? ""
+                let rawDetail = (note.userInfo?["detail"] as? String) ?? ""
+                let detail = rawDetail.count > 150
+                    ? String(rawDetail.prefix(150)) + "…"
+                    : rawDetail
                 let summary = detail.isEmpty ? name : "\(name): \(detail)"
                 self.messages.append(ChatMessage(role: .tool, text: summary))
             }
@@ -213,7 +222,11 @@ struct PanelContentView: View {
                 .fill(.quaternary.opacity(0.5))
                 .frame(width: 1)
 
-            TaskBoardView(storeVM: viewModel.storeVM, focusBoardTrigger: $focusBoardTrigger)
+            TaskBoardView(
+                storeVM: viewModel.storeVM,
+                focusBoardTrigger: $focusBoardTrigger,
+                focusSearchTrigger: $viewModel.focusSearchTrigger
+            )
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.ultraThinMaterial)
