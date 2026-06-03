@@ -13,7 +13,7 @@ struct ToolExecutor: Sendable {
     func execute(name: String, arguments: [String: Any]) async throws -> String {
         let result = try await performExecute(name: name, arguments: arguments)
         ToolCallTelemetry.record(name: name, detail: result)
-        if Self.fullListTools.contains(name) || result.count > Self.fullListThreshold {
+        if Self.fullListTools.contains(name) {
             FileLogger.shared.warn(
                 "FULL_LIST_TOOL: \(name) returned \(result.count) chars — prefer searchTasks",
                 category: "ToolCall"

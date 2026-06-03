@@ -37,11 +37,14 @@ enum PromptContext {
         }
 
         let kw = keywords(from: userPrompt)
+        // Always expand in-progress tasks — user saying "done"/"all done" refers to
+        // the active item and needs subtask IDs without a searchTasks round-trip.
+        let inProgressIDs = Set(active.filter { $0.status == .inProgress }.map { $0.id })
         let expandedIDs: Set<UUID>
         if kw.isEmpty {
-            expandedIDs = []
+            expandedIDs = inProgressIDs
         } else {
-            expandedIDs = Set(
+            let relevanceExpanded = Set(
                 active
                     .map { ($0.id, relevanceScore(task: $0, keywords: kw)) }
                     .filter { $0.1 > 0 }
@@ -49,6 +52,7 @@ enum PromptContext {
                     .prefix(maxExpanded)
                     .map { $0.0 }
             )
+            expandedIDs = inProgressIDs.union(relevanceExpanded)
         }
 
         var lines: [String] = []

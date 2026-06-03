@@ -108,6 +108,20 @@ final class PromptContextTests: XCTestCase {
         XCTAssertTrue(dyn.contains("addTask"), "completed-only list is still treated as empty")
     }
 
+    func testContext_inProgressTask_alwaysExpandedEvenWithUnrelatedKeywords() {
+        let t = task("AST-15436 PR work", .inProgress, subs: [sub("create PR"), sub("review PR"), sub("merge PR")])
+        let ctx = PromptContext.contextForPrompt(userPrompt: "all task is done", tasks: [t])
+        XCTAssertTrue(ctx.contains("create PR"), "in-progress subtasks must be visible for completeSubtask calls: \(ctx)")
+        XCTAssertTrue(ctx.contains("review PR"))
+        XCTAssertTrue(ctx.contains("merge PR"))
+    }
+
+    func testContext_inProgressTask_expandedEvenWhenKeywordsEmpty() {
+        let t = task("review PR #99", .inProgress, subs: [sub("open PR"), sub("merge PR")])
+        let ctx = PromptContext.contextForPrompt(userPrompt: "done", tasks: [t])
+        XCTAssertTrue(ctx.contains("open PR"), "in-progress task must expand on generic 'done': \(ctx)")
+    }
+
     // MARK: - searchTasksContext
 
     func testSearchTasks_emptyQuery_returnsNil() {
