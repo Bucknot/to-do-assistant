@@ -12,6 +12,9 @@
     <key>com.apple.security.network.client</key>
     <true/>
 
+    <key>com.apple.security.cs.disable-library-validation</key>
+    <true/>
+
     <!-- Required by Sparkle 2 XPC service for downloading and staging updates
          under App Sandbox. See: https://sparkle-project.org/documentation/sandboxing/ -->
     <key>com.apple.security.files.user-selected.read-write</key>
