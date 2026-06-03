@@ -41,8 +41,10 @@ actor ClaudeProvider: ModelProvider {
 
         var messages = conversationMessages
 
+        let system = Self.systemBlocks(todoContext: todoContext)
+
         for iteration in 0..<Self.maxIterations {
-            let response = try await callAPI(messages: messages, todoContext: todoContext)
+            let response = try await callAPI(messages: messages, system: system)
 
             guard let content = response["content"] as? [[String: Any]] else {
                 throw ClaudeError.invalidResponse
@@ -58,7 +60,7 @@ actor ClaudeProvider: ModelProvider {
                     guard let name = block["name"] as? String,
                           let toolUseID = block["id"] as? String else { continue }
 
-                    let input = block["input"] as? [String: Any] ?? [:]
+                    nonisolated(unsafe) let input = block["input"] as? [String: Any] ?? [:]
                     flog.info("Claude: tool call [\(iteration+1)]: \(name)", category: "Claude")
                     let result: String
                     do {
@@ -103,7 +105,21 @@ actor ClaudeProvider: ModelProvider {
 
     // MARK: - Anthropic API call
 
-    private func callAPI(messages: [[String: Any]], todoContext: String) async throws -> [String: Any] {
+    private static func systemBlocks(todoContext: String) -> [[String: Any]] {
+        [
+            [
+                "type": "text",
+                "text": SystemPrompt.staticRules,
+                "cache_control": ["type": "ephemeral"],
+            ],
+            [
+                "type": "text",
+                "text": SystemPrompt.dynamicContext(todoContext: todoContext),
+            ],
+        ]
+    }
+
+    private func callAPI(messages: [[String: Any]], system: [[String: Any]]) async throws -> [String: Any] {
         var request = URLRequest(url: Self.apiURL)
         request.httpMethod = "POST"
         request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
@@ -114,7 +130,7 @@ actor ClaudeProvider: ModelProvider {
         let body: [String: Any] = [
             "model": model,
             "max_tokens": 1024,
-            "system": SystemPrompt.build(todoContext: todoContext),
+            "system": system,
             "messages": messages,
             "tools": ToolSchemas.claude,
         ]
