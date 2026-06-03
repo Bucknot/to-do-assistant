@@ -28,3 +28,7 @@ todos.json
 *.key
 .env
 .env.*
+
+# Scratch / local artifacts
+build_errors.log
+ai-sc-risks-cache/
