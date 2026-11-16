@@ -56,109 +56,123 @@ echo -e "${CYAN}  Building $APP_NAME${NC}"
 echo -e "${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
 echo ""
 
-# ─── Step 1: Clean and create .app bundle structure ──────────────────────────
-step "Creating app bundle structure…"
-rm -rf "$APP_BUNDLE"
-mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
-ok "Bundle structure created at $APP_BUNDLE"
+# ─── Step 1: Build Application ───────────────────────────────────────────────
+if command -v xcodebuild >/dev/null 2>&1 && [ -f "$PROJECT_ROOT/TodoAssistant/TodoAssistant.xcodeproj/project.pbxproj" ]; then
+    step "Building via xcodebuild (including AppIntents metadata, Sparkle & Assets)…"
+    rm -rf "$APP_BUNDLE"
+    xcodebuild -project "$PROJECT_ROOT/TodoAssistant/TodoAssistant.xcodeproj" \
+        -scheme TodoAssistant \
+        -configuration Release \
+        CONFIGURATION_BUILD_DIR="$BUILD_DIR" \
+        build
+    ok "xcodebuild succeeded"
+else
+    step "Creating app bundle structure…"
+    rm -rf "$APP_BUNDLE"
+    mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
+    ok "Bundle structure created at $APP_BUNDLE"
 
-# ─── Step 2: Compile Swift sources ──────────────────────────────────────────
-step "Compiling Swift sources (release)…"
+    step "Compiling Swift sources (release)…"
 
-SWIFT_FILES=(
-    "$SWIFT_SRC_DIR/FileLogger.swift"
-    "$SWIFT_SRC_DIR/Services/AssistantNotifications.swift"
-    "$SWIFT_SRC_DIR/Services/CrashReporter.swift"
-    "$SWIFT_SRC_DIR/Services/SparkleHost.swift"
-    "$SWIFT_SRC_DIR/HotkeyManager.swift"
-    "$SWIFT_SRC_DIR/FloatingPanel.swift"
-    "$SWIFT_SRC_DIR/Models/TodoModels.swift"
-    "$SWIFT_SRC_DIR/Models/HotkeyConfig.swift"
-    "$SWIFT_SRC_DIR/Models/TodoStore.swift"
-    "$SWIFT_SRC_DIR/Models/TodoStoreHistory.swift"
-    "$SWIFT_SRC_DIR/Models/LinkRule.swift"
-    "$SWIFT_SRC_DIR/Tools/AddTaskTool.swift"
-    "$SWIFT_SRC_DIR/Tools/AddSubtaskTool.swift"
-    "$SWIFT_SRC_DIR/Tools/AddSubSubtaskTool.swift"
-    "$SWIFT_SRC_DIR/Tools/CompleteSubtaskTool.swift"
-    "$SWIFT_SRC_DIR/Tools/CompleteTaskTool.swift"
-    "$SWIFT_SRC_DIR/Tools/UpdateTool.swift"
-    "$SWIFT_SRC_DIR/Tools/SetStatusTool.swift"
-    "$SWIFT_SRC_DIR/Services/KeychainStore.swift"
-    "$SWIFT_SRC_DIR/Providers/PromptContext.swift"
-    "$SWIFT_SRC_DIR/Providers/SystemPrompt.swift"
-    "$SWIFT_SRC_DIR/Providers/ToolSchemas.swift"
-    "$SWIFT_SRC_DIR/Providers/ModelProvider.swift"
-    "$SWIFT_SRC_DIR/Providers/ModelListFetcher.swift"
-    "$SWIFT_SRC_DIR/Providers/ToolExecutor.swift"
-    "$SWIFT_SRC_DIR/Providers/APIKeyValidator.swift"
-    "$SWIFT_SRC_DIR/Providers/FoundationModelProvider.swift"
-    "$SWIFT_SRC_DIR/Providers/ChatGPTProvider.swift"
-    "$SWIFT_SRC_DIR/Providers/ClaudeProvider.swift"
-    "$SWIFT_SRC_DIR/Providers/GeminiProvider.swift"
-    "$SWIFT_SRC_DIR/Providers/OllamaProvider.swift"
-    "$SWIFT_SRC_DIR/Providers/OllamaManager.swift"
-    "$SWIFT_SRC_DIR/Views/ResponseView.swift"
-    "$SWIFT_SRC_DIR/Views/TaskBoardView.swift"
-    "$SWIFT_SRC_DIR/Views/SettingsView.swift"
-    "$SWIFT_SRC_DIR/Views/HotkeyRecorderViews.swift"
-    "$SWIFT_SRC_DIR/Models/LinkRuleEngine.swift"
-    "$SWIFT_SRC_DIR/Views/LinkRuleEditorView.swift"
-    "$SWIFT_SRC_DIR/Services/APIServer.swift"
-    "$SWIFT_SRC_DIR/PanelController.swift"
-    "$SWIFT_SRC_DIR/SettingsWindowController.swift"
-    "$SWIFT_SRC_DIR/PanelContentView.swift"
-    "$SWIFT_SRC_DIR/TodoAssistantApp.swift"
-)
+    SWIFT_FILES=(
+        "$SWIFT_SRC_DIR/FileLogger.swift"
+        "$SWIFT_SRC_DIR/Services/AssistantNotifications.swift"
+        "$SWIFT_SRC_DIR/Services/CrashReporter.swift"
+        "$SWIFT_SRC_DIR/Services/SparkleHost.swift"
+        "$SWIFT_SRC_DIR/HotkeyManager.swift"
+        "$SWIFT_SRC_DIR/FloatingPanel.swift"
+        "$SWIFT_SRC_DIR/Models/TodoModels.swift"
+        "$SWIFT_SRC_DIR/Models/HotkeyConfig.swift"
+        "$SWIFT_SRC_DIR/Models/TodoStore.swift"
+        "$SWIFT_SRC_DIR/Models/TodoStoreHistory.swift"
+        "$SWIFT_SRC_DIR/Models/LinkRule.swift"
+        "$SWIFT_SRC_DIR/Tools/AddTaskTool.swift"
+        "$SWIFT_SRC_DIR/Tools/AddSubtaskTool.swift"
+        "$SWIFT_SRC_DIR/Tools/AddSubSubtaskTool.swift"
+        "$SWIFT_SRC_DIR/Tools/CompleteSubtaskTool.swift"
+        "$SWIFT_SRC_DIR/Tools/CompleteTaskTool.swift"
+        "$SWIFT_SRC_DIR/Tools/UpdateTool.swift"
+        "$SWIFT_SRC_DIR/Tools/SetStatusTool.swift"
+        "$SWIFT_SRC_DIR/Services/KeychainStore.swift"
+        "$SWIFT_SRC_DIR/Providers/PromptContext.swift"
+        "$SWIFT_SRC_DIR/Providers/SystemPrompt.swift"
+        "$SWIFT_SRC_DIR/Providers/ToolSchemas.swift"
+        "$SWIFT_SRC_DIR/Providers/ModelProvider.swift"
+        "$SWIFT_SRC_DIR/Providers/ModelListFetcher.swift"
+        "$SWIFT_SRC_DIR/Providers/ToolExecutor.swift"
+        "$SWIFT_SRC_DIR/Providers/APIKeyValidator.swift"
+        "$SWIFT_SRC_DIR/Providers/FoundationModelProvider.swift"
+        "$SWIFT_SRC_DIR/Providers/ChatGPTProvider.swift"
+        "$SWIFT_SRC_DIR/Providers/ClaudeProvider.swift"
+        "$SWIFT_SRC_DIR/Providers/GeminiProvider.swift"
+        "$SWIFT_SRC_DIR/Providers/OllamaProvider.swift"
+        "$SWIFT_SRC_DIR/Providers/OllamaManager.swift"
+        "$SWIFT_SRC_DIR/Views/ResponseView.swift"
+        "$SWIFT_SRC_DIR/Views/TaskBoardView.swift"
+        "$SWIFT_SRC_DIR/Views/SettingsView.swift"
+        "$SWIFT_SRC_DIR/Views/HotkeyRecorderViews.swift"
+        "$SWIFT_SRC_DIR/Models/LinkRuleEngine.swift"
+        "$SWIFT_SRC_DIR/Views/LinkRuleEditorView.swift"
+        "$SWIFT_SRC_DIR/Services/APIServer.swift"
+        "$SWIFT_SRC_DIR/PanelController.swift"
+        "$SWIFT_SRC_DIR/SettingsWindowController.swift"
+        "$SWIFT_SRC_DIR/AppIntents/Enums/TaskAppEnums.swift"
+        "$SWIFT_SRC_DIR/AppIntents/Entities/TaskEntities.swift"
+        "$SWIFT_SRC_DIR/AppIntents/Queries/TaskQueries.swift"
+        "$SWIFT_SRC_DIR/AppIntents/Spotlight/SpotlightIndexer.swift"
+        "$SWIFT_SRC_DIR/AppIntents/Views/TaskSnippetViews.swift"
+        "$SWIFT_SRC_DIR/AppIntents/Intents/QueryIntents.swift"
+        "$SWIFT_SRC_DIR/AppIntents/Intents/CreateIntents.swift"
+        "$SWIFT_SRC_DIR/AppIntents/Intents/EditIntents.swift"
+        "$SWIFT_SRC_DIR/AppIntents/Intents/DeleteIntents.swift"
+        "$SWIFT_SRC_DIR/AppIntents/Intents/HistoryIntents.swift"
+        "$SWIFT_SRC_DIR/AppIntents/Shortcuts/TodoShortcutsProvider.swift"
+        "$SWIFT_SRC_DIR/PanelContentView.swift"
+        "$SWIFT_SRC_DIR/TodoAssistantApp.swift"
+    )
 
-echo "  Sources:"
-for f in "${SWIFT_FILES[@]}"; do
-    echo "    $(basename "$f")"
-done
+    echo "  Sources:"
+    for f in "${SWIFT_FILES[@]}"; do
+        echo "    $(basename "$f")"
+    done
 
-# ─── T2 guard: warn about any Swift files not in SWIFT_FILES ────────────────
-while IFS= read -r -d '' f; do
-    if [[ ! " ${SWIFT_FILES[*]} " =~ " $f " ]]; then
-        echo -e "${YELLOW}WARNING: $f is not in SWIFT_FILES — it will NOT be compiled${NC}"
-    fi
-done < <(find "$SWIFT_SRC_DIR" -name "*.swift" -print0)
-# Verify all declared sources actually exist
-for f in "${SWIFT_FILES[@]}"; do
-    [[ -f "$f" ]] || fail "Declared source not found: $f"
-done
+    # ─── T2 guard: warn about any Swift files not in SWIFT_FILES ────────────────
+    while IFS= read -r -d '' f; do
+        if [[ ! " ${SWIFT_FILES[*]} " =~ " $f " ]]; then
+            echo -e "${YELLOW}WARNING: $f is not in SWIFT_FILES — it will NOT be compiled${NC}"
+        fi
+    done < <(find "$SWIFT_SRC_DIR" -name "*.swift" -print0)
+    # Verify all declared sources actually exist
+    for f in "${SWIFT_FILES[@]}"; do
+        [[ -f "$f" ]] || fail "Declared source not found: $f"
+    done
 
-swiftc \
-    -O \
-    -whole-module-optimization \
-    -target "$TARGET" \
-    -sdk "$SDK_PATH" \
-    -external-plugin-path "$SWIFT_EXTERNAL_PLUGIN_PATH" \
-    -framework Carbon \
-    -framework Network \
-    -framework FoundationModels \
-    -framework MetricKit \
-    -o "$MACOS_DIR/$EXECUTABLE_NAME" \
-    "${SWIFT_FILES[@]}" \
-    2>&1
+    swiftc \
+        -O \
+        -whole-module-optimization \
+        -target "$TARGET" \
+        -sdk "$SDK_PATH" \
+        -external-plugin-path "$SWIFT_EXTERNAL_PLUGIN_PATH" \
+        -framework Carbon \
+        -framework Network \
+        -framework FoundationModels \
+        -framework MetricKit \
+        -framework AppIntents \
+        -framework CoreSpotlight \
+        -o "$MACOS_DIR/$EXECUTABLE_NAME" \
+        "${SWIFT_FILES[@]}" \
+        2>&1
 
-# NOTE: Sparkle is integrated via Swift Package Manager (see project.yml).
-# It is NOT linked in this swiftc build because SPM packages with binary
-# XCFrameworks require Xcode / xcodebuild to resolve and embed them.
-# All Sparkle usage in Swift sources is guarded with #if canImport(Sparkle)
-# so this build continues to work without it.
-# To build with Sparkle enabled, open the Xcode project (xcodegen generate)
-# and build from Xcode, or run: xcodebuild -project TodoAssistant.xcodeproj ...
+    ok "Swift compilation succeeded"
 
-ok "Swift compilation succeeded"
+    # Verify executable
+    file "$MACOS_DIR/$EXECUTABLE_NAME" | grep -q "Mach-O" || fail "Swift executable is not valid"
+    EXEC_SIZE=$(du -h "$MACOS_DIR/$EXECUTABLE_NAME" | cut -f1 | xargs)
+    ok "Executable: $EXEC_SIZE"
 
-# Verify executable
-file "$MACOS_DIR/$EXECUTABLE_NAME" | grep -q "Mach-O" || fail "Swift executable is not valid"
-EXEC_SIZE=$(du -h "$MACOS_DIR/$EXECUTABLE_NAME" | cut -f1 | xargs)
-ok "Executable: $EXEC_SIZE"
-
-# ─── Step 3: Write Info.plist ────────────────────────────────────────────────
-step "Writing Info.plist…"
-cat > "$CONTENTS/Info.plist" << EOF
+    # ─── Step 3: Write Info.plist ────────────────────────────────────────────────
+    step "Writing Info.plist…"
+    cat > "$CONTENTS/Info.plist" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -202,21 +216,18 @@ cat > "$CONTENTS/Info.plist" << EOF
 </dict>
 </plist>
 EOF
-ok "Info.plist written"
+    ok "Info.plist written"
+fi
 
 # ─── Step 4: Sign the app ────────────────────────────────────────────────────
-if [ "$SIGN_IDENTITY" = "-" ]; then
-    step "Code-signing (ad-hoc)…"
-else
+if [ "$SIGN_IDENTITY" != "-" ]; then
     step "Code-signing with identity: $SIGN_IDENTITY…"
+    codesign --force --deep --sign "$SIGN_IDENTITY" --options runtime --entitlements "$PROJECT_ROOT/TodoAssistant/TodoAssistant/TodoAssistant.entitlements" "$APP_BUNDLE" 2>&1
+    ok "App signed"
 fi
-codesign --force --deep --sign "$SIGN_IDENTITY" --options runtime --entitlements "$PROJECT_ROOT/TodoAssistant/TodoAssistant/TodoAssistant.entitlements" "$APP_BUNDLE" 2>&1
-ok "App signed"
 
 # ─── Step 5: Notarize (Developer ID builds only) ─────────────────────────────
-if [ "$SIGN_IDENTITY" = "-" ]; then
-    step "Skipping notarization (ad-hoc / dev build)"
-else
+if [ "$SIGN_IDENTITY" != "-" ]; then
     step "Notarizing…"
     NOTARIZE_ZIP="$BUILD_DIR/TodoAssistant-notarize.zip"
     ditto -c -k --keepParent "$APP_BUNDLE" "$NOTARIZE_ZIP"
@@ -235,6 +246,11 @@ fi
 step "Verifying bundle…"
 codesign --verify --deep --strict "$APP_BUNDLE" 2>&1
 ok "Bundle verification passed"
+
+# ─── Step 7: Register with LaunchServices & Siri ─────────────────────────────
+step "Registering with LaunchServices & Siri…"
+/System/Library/Frameworks/CoreServices.framework/Versions/Current/Frameworks/LaunchServices.framework/Versions/Current/Support/lsregister -f -R -trusted "$APP_BUNDLE" 2>/dev/null || true
+ok "LaunchServices registered"
 
 TOTAL_SIZE=$(du -sh "$APP_BUNDLE" | cut -f1 | xargs)
 

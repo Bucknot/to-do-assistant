@@ -32,7 +32,7 @@ final class PanelViewModel: ObservableObject {
     private var historyIndex = -1
     private var currentProvider: (any ModelProvider)?
     private var currentProviderKind: ModelProviderKind?
-    private var toolExecObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var toolExecObserver: (any NSObjectProtocol)?
     private var currentTask: Task<Void, Never>?
 
     /// Set by `PanelController` so we can skip banners when the panel is open.
@@ -54,12 +54,12 @@ final class PanelViewModel: ObservableObject {
             object: nil,
             queue: .main
         ) { [weak self] note in
-            DispatchQueue.main.async { [weak self] in
+            let name = (note.userInfo?["name"] as? String) ?? "tool"
+            let rawDetail = (note.userInfo?["detail"] as? String) ?? ""
+            MainActor.assumeIsolated {
                 guard let self else { return }
                 guard self.isLoading else { return }
-                let name = (note.userInfo?["name"] as? String) ?? "tool"
                 guard !Self.toolTraceSkipNames.contains(name) else { return }
-                let rawDetail = (note.userInfo?["detail"] as? String) ?? ""
                 let detail = rawDetail.count > 150
                     ? String(rawDetail.prefix(150)) + "…"
                     : rawDetail

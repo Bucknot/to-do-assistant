@@ -31,6 +31,10 @@ targets:
     dependencies:
       - framework: FoundationModels.framework
         embed: false
+      - framework: AppIntents.framework
+        embed: false
+      - framework: CoreSpotlight.framework
+        embed: false
       - package: Sparkle
         product: Sparkle
 
@@ -75,6 +79,10 @@ targets:
     dependencies:
       - framework: FoundationModels.framework
         embed: false
+      - framework: AppIntents.framework
+        embed: false
+      - framework: CoreSpotlight.framework
+        embed: false
 
   TestRunner:
     type: application
@@ -108,4 +116,8 @@ targets:
         GENERATE_INFOPLIST_FILE: false
     dependencies:
       - framework: FoundationModels.framework
+        embed: false
+      - framework: AppIntents.framework
+        embed: false
+      - framework: CoreSpotlight.framework
         embed: false

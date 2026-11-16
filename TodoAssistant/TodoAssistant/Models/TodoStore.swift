@@ -6,6 +6,7 @@ actor TodoStore {
     private let fileURL: URL
     private var cachedTasks: [TodoTask]?
     private var history = TodoStoreHistory()
+    private var lastFileModDate: Date?
 
     static let shared: TodoStore = {
         guard let appSupport = FileManager.default.urls(for: .applicationSupportDirectory,
@@ -28,7 +29,10 @@ actor TodoStore {
     // MARK: - Read
 
     func loadTasks() throws -> [TodoTask] {
-        if let cached = cachedTasks { return cached }
+        let currentModDate = (try? FileManager.default.attributesOfItem(atPath: fileURL.path))?[.modificationDate] as? Date
+        if let cached = cachedTasks, let current = currentModDate, let last = lastFileModDate, current <= last {
+            return cached
+        }
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return [] }
         let data = try Data(contentsOf: fileURL)
         if data.isEmpty { return [] }
@@ -36,6 +40,7 @@ actor TodoStore {
         do {
             let tasks = try JSONDecoder.iso8601.decode([TodoTask].self, from: data)
             cachedTasks = tasks
+            lastFileModDate = currentModDate
             return tasks
         } catch {
             // Fall back to legacy integer-ID format and migrate
@@ -54,6 +59,10 @@ actor TodoStore {
         let data = try JSONEncoder.iso8601Pretty.encode(tasks)
         try data.write(to: fileURL, options: .atomic)
         cachedTasks = tasks
+        lastFileModDate = (try? FileManager.default.attributesOfItem(atPath: fileURL.path))?[.modificationDate] as? Date
+        Task {
+            await SpotlightIndexer.shared.indexTasks(tasks)
+        }
     }
 
     // MARK: - Undo/Redo
@@ -64,6 +73,9 @@ actor TodoStore {
         let data = try JSONEncoder.iso8601Pretty.encode(previous)
         try data.write(to: fileURL, options: .atomic)
         cachedTasks = previous
+        Task {
+            await SpotlightIndexer.shared.indexTasks(previous)
+        }
     }
 
     func redo() throws {
@@ -72,6 +84,9 @@ actor TodoStore {
         let data = try JSONEncoder.iso8601Pretty.encode(next)
         try data.write(to: fileURL, options: .atomic)
         cachedTasks = next
+        Task {
+            await SpotlightIndexer.shared.indexTasks(next)
+        }
     }
 
     var canUndo: Bool { history.canUndo }
@@ -398,6 +413,16 @@ final class TodoStoreViewModel: ObservableObject {
     init(store: TodoStore = .shared) {
         self.store = store
         Task { await reload() }
+        NotificationCenter.default.addObserver(
+            forName: Notification.Name("TodoAssistant.storeUpdated"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                await self?.reload()
+                await self?.refreshUndoState()
+            }
+        }
     }
 
     func reload() async {

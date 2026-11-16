@@ -7,22 +7,62 @@ disable-model-invocation: true
 # Todo Assistant API
 
 Local REST API on loopback (default port **49200**). All requests and responses use JSON.
-The API is available whenever the Todo Assistant macOS app is running.
+
+## Checking availability (do this first)
+
+**Do not assume the app is quit just because `api-port.txt` is missing.** The file is
+written only after the API server successfully binds to a port. The app process can be
+running while the API is still down (e.g. port conflict, or an older build missing the
+`network.server` sandbox entitlement).
+
+```bash
+# 1. Health check — no auth, no api-port.txt needed (default port)
+curl -s --connect-timeout 2 "http://127.0.0.1:49200/"
+# → {"ok": true, "status": "ok", "service": "TodoAssistant"}
+
+# 2. If that fails, try the port from api-port.txt (sandbox path first)
+_API_FILE="$HOME/Library/Containers/com.todoassistant.app/Data/Library/Application Support/TodoAssistant/api-port.txt"
+[ -f "$_API_FILE" ] || _API_FILE="$HOME/Library/Application Support/TodoAssistant/api-port.txt"
+if [ -f "$_API_FILE" ]; then
+  _port=$(grep '^port=' "$_API_FILE" | cut -d= -f2)
+  curl -s --connect-timeout 2 "http://127.0.0.1:$_port/"
+fi
+
+# 3. Distinguish app process vs API: pgrep does NOT prove the API is up
+pgrep -fl TodoAssistant || echo "TodoAssistant process not found"
+```
+
+| Symptom | Meaning |
+|---|---|
+| Health returns `TodoAssistant` JSON | API is up — read `api-port.txt` for the Bearer token |
+| Process running, health fails, no `api-port.txt` | App is open but API server failed to start — rebuild/relaunch the app |
+| No process, health fails | App is not running — ask user to launch Todo Assistant |
+| `401` on `/tasks` | API is up; token missing or wrong — relaunch app to refresh `api-port.txt` |
+
+After a fresh launch, the API may take **10–15 seconds** to bind — retry the health check
+before concluding the server failed.
 
 ## Authentication (required)
 
 Every endpoint except `GET /` (health) requires a **Bearer token**.
 
-Token and actual port are written when the server starts:
+Token and actual port are written when the server starts to `api-port.txt` (lines `port=…`
+and `token=…`). The app is **sandboxed**, so the file is usually here:
 
-`~/Library/Application Support/TodoAssistant/api-port.txt` → lines `port=…` and `token=…`
+`~/Library/Containers/com.todoassistant.app/Data/Library/Application Support/TodoAssistant/api-port.txt`
+
+Non-sandbox builds (e.g. test runner) may use:
+
+`~/Library/Application Support/TodoAssistant/api-port.txt`
 
 **IMPORTANT:** Shell state does not persist between tool calls. Every bash command must be
 self-contained. Include this snippet at the top of every bash block:
 
 ```bash
-_port=$(grep '^port='  "$HOME/Library/Application Support/TodoAssistant/api-port.txt" | cut -d= -f2)
-_token=$(grep '^token=' "$HOME/Library/Application Support/TodoAssistant/api-port.txt" | cut -d= -f2)
+_API_FILE="$HOME/Library/Containers/com.todoassistant.app/Data/Library/Application Support/TodoAssistant/api-port.txt"
+[ -f "$_API_FILE" ] || _API_FILE="$HOME/Library/Application Support/TodoAssistant/api-port.txt"
+_port=$(grep '^port='  "$_API_FILE" | cut -d= -f2)
+_token=$(grep '^token=' "$_API_FILE" | cut -d= -f2)
 ```
 
 If curl returns `401` / `"unauthorized"`, the token is missing or stale — relaunch the app so
@@ -41,15 +81,19 @@ This avoids duplicates and gives you the IDs needed for mutations.
 
 ```bash
 # 1. Check what exists
-_port=$(grep '^port='  "$HOME/Library/Application Support/TodoAssistant/api-port.txt" | cut -d= -f2)
-_token=$(grep '^token=' "$HOME/Library/Application Support/TodoAssistant/api-port.txt" | cut -d= -f2)
+_API_FILE="$HOME/Library/Containers/com.todoassistant.app/Data/Library/Application Support/TodoAssistant/api-port.txt"
+[ -f "$_API_FILE" ] || _API_FILE="$HOME/Library/Application Support/TodoAssistant/api-port.txt"
+_port=$(grep '^port='  "$_API_FILE" | cut -d= -f2)
+_token=$(grep '^token=' "$_API_FILE" | cut -d= -f2)
 curl -s -H "Authorization: Bearer $_token" "http://127.0.0.1:$_port/tasks" | jq
 
 # 2. Create / update / complete as needed (see endpoints below)
 
 # 3. Verify the result
-_port=$(grep '^port='  "$HOME/Library/Application Support/TodoAssistant/api-port.txt" | cut -d= -f2)
-_token=$(grep '^token=' "$HOME/Library/Application Support/TodoAssistant/api-port.txt" | cut -d= -f2)
+_API_FILE="$HOME/Library/Containers/com.todoassistant.app/Data/Library/Application Support/TodoAssistant/api-port.txt"
+[ -f "$_API_FILE" ] || _API_FILE="$HOME/Library/Application Support/TodoAssistant/api-port.txt"
+_port=$(grep '^port='  "$_API_FILE" | cut -d= -f2)
+_token=$(grep '^token=' "$_API_FILE" | cut -d= -f2)
 curl -s -H "Authorization: Bearer $_token" "http://127.0.0.1:$_port/tasks" | jq
 ```
 
@@ -83,7 +127,9 @@ Path placeholders `{taskID}`, `{subtaskID}`, `{subsubtaskID}` are **full UUID st
 ### Health check
 
 ```bash
-_port=$(grep '^port='  "$HOME/Library/Application Support/TodoAssistant/api-port.txt" | cut -d= -f2)
+_API_FILE="$HOME/Library/Containers/com.todoassistant.app/Data/Library/Application Support/TodoAssistant/api-port.txt"
+[ -f "$_API_FILE" ] || _API_FILE="$HOME/Library/Application Support/TodoAssistant/api-port.txt"
+_port=$(grep '^port='  "$_API_FILE" | cut -d= -f2)
 curl -s "http://127.0.0.1:$_port/"
 # → {"status": "ok", "service": "TodoAssistant"}  (no auth required)
 ```
@@ -91,8 +137,10 @@ curl -s "http://127.0.0.1:$_port/"
 ### List tasks
 
 ```bash
-_port=$(grep '^port='  "$HOME/Library/Application Support/TodoAssistant/api-port.txt" | cut -d= -f2)
-_token=$(grep '^token=' "$HOME/Library/Application Support/TodoAssistant/api-port.txt" | cut -d= -f2)
+_API_FILE="$HOME/Library/Containers/com.todoassistant.app/Data/Library/Application Support/TodoAssistant/api-port.txt"
+[ -f "$_API_FILE" ] || _API_FILE="$HOME/Library/Application Support/TodoAssistant/api-port.txt"
+_port=$(grep '^port='  "$_API_FILE" | cut -d= -f2)
+_token=$(grep '^token=' "$_API_FILE" | cut -d= -f2)
 curl -s -H "Authorization: Bearer $_token" "http://127.0.0.1:$_port/tasks" | jq
 ```
 
@@ -103,8 +151,10 @@ Returns `{ "ok": true, "tasks": [...] }` with full task objects including subtas
 Searches task descriptions, subtask descriptions, and sub-subtask descriptions (case-insensitive substring match).
 
 ```bash
-_port=$(grep '^port='  "$HOME/Library/Application Support/TodoAssistant/api-port.txt" | cut -d= -f2)
-_token=$(grep '^token=' "$HOME/Library/Application Support/TodoAssistant/api-port.txt" | cut -d= -f2)
+_API_FILE="$HOME/Library/Containers/com.todoassistant.app/Data/Library/Application Support/TodoAssistant/api-port.txt"
+[ -f "$_API_FILE" ] || _API_FILE="$HOME/Library/Application Support/TodoAssistant/api-port.txt"
+_port=$(grep '^port='  "$_API_FILE" | cut -d= -f2)
+_token=$(grep '^token=' "$_API_FILE" | cut -d= -f2)
 curl -s -H "Authorization: Bearer $_token" \
   "http://127.0.0.1:$_port/tasks/search?q=deploy" | jq
 ```
@@ -114,8 +164,10 @@ Returns `{ "ok": true, "tasks": [...], "query": "deploy" }` — only tasks that 
 ### Create task
 
 ```bash
-_port=$(grep '^port='  "$HOME/Library/Application Support/TodoAssistant/api-port.txt" | cut -d= -f2)
-_token=$(grep '^token=' "$HOME/Library/Application Support/TodoAssistant/api-port.txt" | cut -d= -f2)
+_API_FILE="$HOME/Library/Containers/com.todoassistant.app/Data/Library/Application Support/TodoAssistant/api-port.txt"
+[ -f "$_API_FILE" ] || _API_FILE="$HOME/Library/Application Support/TodoAssistant/api-port.txt"
+_port=$(grep '^port='  "$_API_FILE" | cut -d= -f2)
+_token=$(grep '^token=' "$_API_FILE" | cut -d= -f2)
 
 # Single task
 curl -s -H "Authorization: Bearer $_token" -X POST "http://127.0.0.1:$_port/tasks" \
@@ -139,8 +191,10 @@ curl -s -H "Authorization: Bearer $_token" -X POST "http://127.0.0.1:$_port/task
 ### Add subtask to existing task
 
 ```bash
-_port=$(grep '^port='  "$HOME/Library/Application Support/TodoAssistant/api-port.txt" | cut -d= -f2)
-_token=$(grep '^token=' "$HOME/Library/Application Support/TodoAssistant/api-port.txt" | cut -d= -f2)
+_API_FILE="$HOME/Library/Containers/com.todoassistant.app/Data/Library/Application Support/TodoAssistant/api-port.txt"
+[ -f "$_API_FILE" ] || _API_FILE="$HOME/Library/Application Support/TodoAssistant/api-port.txt"
+_port=$(grep '^port='  "$_API_FILE" | cut -d= -f2)
+_token=$(grep '^token=' "$_API_FILE" | cut -d= -f2)
 
 # Single subtask
 curl -s -H "Authorization: Bearer $_token" -X POST "http://127.0.0.1:$_port/tasks/{taskID}/subtasks" \
@@ -156,8 +210,10 @@ curl -s -H "Authorization: Bearer $_token" -X POST "http://127.0.0.1:$_port/task
 ### Update task or subtask description
 
 ```bash
-_port=$(grep '^port='  "$HOME/Library/Application Support/TodoAssistant/api-port.txt" | cut -d= -f2)
-_token=$(grep '^token=' "$HOME/Library/Application Support/TodoAssistant/api-port.txt" | cut -d= -f2)
+_API_FILE="$HOME/Library/Containers/com.todoassistant.app/Data/Library/Application Support/TodoAssistant/api-port.txt"
+[ -f "$_API_FILE" ] || _API_FILE="$HOME/Library/Application Support/TodoAssistant/api-port.txt"
+_port=$(grep '^port='  "$_API_FILE" | cut -d= -f2)
+_token=$(grep '^token=' "$_API_FILE" | cut -d= -f2)
 
 # Update task
 curl -s -H "Authorization: Bearer $_token" -X PATCH "http://127.0.0.1:$_port/tasks/{taskID}" \
@@ -175,8 +231,10 @@ curl -s -H "Authorization: Bearer $_token" -X PATCH "http://127.0.0.1:$_port/tas
 Valid statuses: `open`, `in_progress`, `completed`.
 
 ```bash
-_port=$(grep '^port='  "$HOME/Library/Application Support/TodoAssistant/api-port.txt" | cut -d= -f2)
-_token=$(grep '^token=' "$HOME/Library/Application Support/TodoAssistant/api-port.txt" | cut -d= -f2)
+_API_FILE="$HOME/Library/Containers/com.todoassistant.app/Data/Library/Application Support/TodoAssistant/api-port.txt"
+[ -f "$_API_FILE" ] || _API_FILE="$HOME/Library/Application Support/TodoAssistant/api-port.txt"
+_port=$(grep '^port='  "$_API_FILE" | cut -d= -f2)
+_token=$(grep '^token=' "$_API_FILE" | cut -d= -f2)
 
 # Single task
 curl -s -H "Authorization: Bearer $_token" -X PUT "http://127.0.0.1:$_port/tasks/{taskID}/status" \
@@ -202,8 +260,10 @@ curl -s -H "Authorization: Bearer $_token" -X PUT "http://127.0.0.1:$_port/tasks
 ### Complete task or subtask
 
 ```bash
-_port=$(grep '^port='  "$HOME/Library/Application Support/TodoAssistant/api-port.txt" | cut -d= -f2)
-_token=$(grep '^token=' "$HOME/Library/Application Support/TodoAssistant/api-port.txt" | cut -d= -f2)
+_API_FILE="$HOME/Library/Containers/com.todoassistant.app/Data/Library/Application Support/TodoAssistant/api-port.txt"
+[ -f "$_API_FILE" ] || _API_FILE="$HOME/Library/Application Support/TodoAssistant/api-port.txt"
+_port=$(grep '^port='  "$_API_FILE" | cut -d= -f2)
+_token=$(grep '^token=' "$_API_FILE" | cut -d= -f2)
 
 # Single task (also completes all its subtasks)
 curl -s -H "Authorization: Bearer $_token" -X POST "http://127.0.0.1:$_port/tasks/{taskID}/complete"
@@ -225,8 +285,10 @@ curl -s -H "Authorization: Bearer $_token" -X POST "http://127.0.0.1:$_port/task
 ### Delete task or subtask
 
 ```bash
-_port=$(grep '^port='  "$HOME/Library/Application Support/TodoAssistant/api-port.txt" | cut -d= -f2)
-_token=$(grep '^token=' "$HOME/Library/Application Support/TodoAssistant/api-port.txt" | cut -d= -f2)
+_API_FILE="$HOME/Library/Containers/com.todoassistant.app/Data/Library/Application Support/TodoAssistant/api-port.txt"
+[ -f "$_API_FILE" ] || _API_FILE="$HOME/Library/Application Support/TodoAssistant/api-port.txt"
+_port=$(grep '^port='  "$_API_FILE" | cut -d= -f2)
+_token=$(grep '^token=' "$_API_FILE" | cut -d= -f2)
 
 # Single task
 curl -s -H "Authorization: Bearer $_token" -X DELETE "http://127.0.0.1:$_port/tasks/{taskID}"
@@ -248,8 +310,10 @@ curl -s -H "Authorization: Bearer $_token" -X POST "http://127.0.0.1:$_port/task
 ### Add sub-subtask to existing subtask
 
 ```bash
-_port=$(grep '^port='  "$HOME/Library/Application Support/TodoAssistant/api-port.txt" | cut -d= -f2)
-_token=$(grep '^token=' "$HOME/Library/Application Support/TodoAssistant/api-port.txt" | cut -d= -f2)
+_API_FILE="$HOME/Library/Containers/com.todoassistant.app/Data/Library/Application Support/TodoAssistant/api-port.txt"
+[ -f "$_API_FILE" ] || _API_FILE="$HOME/Library/Application Support/TodoAssistant/api-port.txt"
+_port=$(grep '^port='  "$_API_FILE" | cut -d= -f2)
+_token=$(grep '^token=' "$_API_FILE" | cut -d= -f2)
 
 # Single sub-subtask
 curl -s -H "Authorization: Bearer $_token" -X POST "http://127.0.0.1:$_port/tasks/{taskID}/subtasks/{subtaskID}/subsubtasks" \
@@ -265,8 +329,10 @@ curl -s -H "Authorization: Bearer $_token" -X POST "http://127.0.0.1:$_port/task
 ### Update sub-subtask description
 
 ```bash
-_port=$(grep '^port='  "$HOME/Library/Application Support/TodoAssistant/api-port.txt" | cut -d= -f2)
-_token=$(grep '^token=' "$HOME/Library/Application Support/TodoAssistant/api-port.txt" | cut -d= -f2)
+_API_FILE="$HOME/Library/Containers/com.todoassistant.app/Data/Library/Application Support/TodoAssistant/api-port.txt"
+[ -f "$_API_FILE" ] || _API_FILE="$HOME/Library/Application Support/TodoAssistant/api-port.txt"
+_port=$(grep '^port='  "$_API_FILE" | cut -d= -f2)
+_token=$(grep '^token=' "$_API_FILE" | cut -d= -f2)
 curl -s -H "Authorization: Bearer $_token" -X PATCH "http://127.0.0.1:$_port/tasks/{taskID}/subtasks/{subtaskID}/subsubtasks/{subsubtaskID}" \
   -H 'Content-Type: application/json' \
   -d '{"description": "backup database (use pg_dump)"}'
@@ -275,8 +341,10 @@ curl -s -H "Authorization: Bearer $_token" -X PATCH "http://127.0.0.1:$_port/tas
 ### Set sub-subtask status
 
 ```bash
-_port=$(grep '^port='  "$HOME/Library/Application Support/TodoAssistant/api-port.txt" | cut -d= -f2)
-_token=$(grep '^token=' "$HOME/Library/Application Support/TodoAssistant/api-port.txt" | cut -d= -f2)
+_API_FILE="$HOME/Library/Containers/com.todoassistant.app/Data/Library/Application Support/TodoAssistant/api-port.txt"
+[ -f "$_API_FILE" ] || _API_FILE="$HOME/Library/Application Support/TodoAssistant/api-port.txt"
+_port=$(grep '^port='  "$_API_FILE" | cut -d= -f2)
+_token=$(grep '^token=' "$_API_FILE" | cut -d= -f2)
 
 # Single sub-subtask
 curl -s -H "Authorization: Bearer $_token" -X PUT "http://127.0.0.1:$_port/tasks/{taskID}/subtasks/{subtaskID}/subsubtasks/{subsubtaskID}/status" \
@@ -292,8 +360,10 @@ curl -s -H "Authorization: Bearer $_token" -X PUT "http://127.0.0.1:$_port/tasks
 ### Complete sub-subtask
 
 ```bash
-_port=$(grep '^port='  "$HOME/Library/Application Support/TodoAssistant/api-port.txt" | cut -d= -f2)
-_token=$(grep '^token=' "$HOME/Library/Application Support/TodoAssistant/api-port.txt" | cut -d= -f2)
+_API_FILE="$HOME/Library/Containers/com.todoassistant.app/Data/Library/Application Support/TodoAssistant/api-port.txt"
+[ -f "$_API_FILE" ] || _API_FILE="$HOME/Library/Application Support/TodoAssistant/api-port.txt"
+_port=$(grep '^port='  "$_API_FILE" | cut -d= -f2)
+_token=$(grep '^token=' "$_API_FILE" | cut -d= -f2)
 
 # Single (auto-completes parent subtask if all sub-subtasks done)
 curl -s -H "Authorization: Bearer $_token" -X POST "http://127.0.0.1:$_port/tasks/{taskID}/subtasks/{subtaskID}/subsubtasks/{subsubtaskID}/complete"
@@ -307,8 +377,10 @@ curl -s -H "Authorization: Bearer $_token" -X POST "http://127.0.0.1:$_port/task
 ### Delete sub-subtask
 
 ```bash
-_port=$(grep '^port='  "$HOME/Library/Application Support/TodoAssistant/api-port.txt" | cut -d= -f2)
-_token=$(grep '^token=' "$HOME/Library/Application Support/TodoAssistant/api-port.txt" | cut -d= -f2)
+_API_FILE="$HOME/Library/Containers/com.todoassistant.app/Data/Library/Application Support/TodoAssistant/api-port.txt"
+[ -f "$_API_FILE" ] || _API_FILE="$HOME/Library/Application Support/TodoAssistant/api-port.txt"
+_port=$(grep '^port='  "$_API_FILE" | cut -d= -f2)
+_token=$(grep '^token=' "$_API_FILE" | cut -d= -f2)
 
 # Single
 curl -s -H "Authorization: Bearer $_token" -X DELETE "http://127.0.0.1:$_port/tasks/{taskID}/subtasks/{subtaskID}/subsubtasks/{subsubtaskID}"
@@ -325,8 +397,10 @@ Pass-through to the internal tool engine — same tool names and arguments the i
 Useful for scripting complex mutations without constructing REST paths manually.
 
 ```bash
-_port=$(grep '^port='  "$HOME/Library/Application Support/TodoAssistant/api-port.txt" | cut -d= -f2)
-_token=$(grep '^token=' "$HOME/Library/Application Support/TodoAssistant/api-port.txt" | cut -d= -f2)
+_API_FILE="$HOME/Library/Containers/com.todoassistant.app/Data/Library/Application Support/TodoAssistant/api-port.txt"
+[ -f "$_API_FILE" ] || _API_FILE="$HOME/Library/Application Support/TodoAssistant/api-port.txt"
+_port=$(grep '^port='  "$_API_FILE" | cut -d= -f2)
+_token=$(grep '^token=' "$_API_FILE" | cut -d= -f2)
 curl -s -H "Authorization: Bearer $_token" -X POST "http://127.0.0.1:$_port/execute" \
   -H 'Content-Type: application/json' \
   -d '{"tool": "addTask", "arguments": {"taskDescription": "new task", "subtasks": ["step 1", "step 2"]}}'

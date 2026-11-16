@@ -130,6 +130,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         CrashReporter.register()
         #endif
 
+        #if canImport(AppIntents)
+        TodoShortcutsProvider.updateAppShortcutParameters()
+        #endif
+
+        Task {
+            let tasks = (try? await TodoStore.shared.loadTasks()) ?? []
+            await SpotlightIndexer.shared.indexTasks(tasks)
+        }
+
         let settings = ProviderSettings.shared
         hotkeyManager = HotkeyManager { [weak self] in
             DispatchQueue.main.async {
@@ -146,6 +155,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             Task { @MainActor in
                 guard let self else { return }
                 self.hotkeyManager?.start(config: ProviderSettings.shared.showPanelHotkey)
+            }
+        }
+
+        NotificationCenter.default.addObserver(
+            forName: Notification.Name("TodoAssistant.showPanel"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.panelController.showPanel()
             }
         }
 
