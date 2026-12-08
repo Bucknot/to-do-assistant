@@ -412,6 +412,12 @@ struct SettingsView: View {
 
     // MARK: - Ollama
 
+    /// The sandboxed app may be unable to locate the binary even when Ollama is installed and
+    /// serving, so a reachable server also counts as "detected".
+    private var ollamaDetected: Bool {
+        ollamaManager.isInstalled || ollamaManager.status == .running || !ollamaManager.availableModels.isEmpty
+    }
+
     private var ollamaConfig: some View {
         VStack(alignment: .leading, spacing: 10) {
             // Server status + control
@@ -430,11 +436,11 @@ struct SettingsView: View {
                         ollamaManager.start()
                     }
                     .font(.system(size: 11))
-                    .disabled(!ollamaManager.isInstalled)
+                    .disabled(!ollamaDetected)
                 }
             }
 
-            if !ollamaManager.isInstalled {
+            if !ollamaDetected {
                 HStack(spacing: 4) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)

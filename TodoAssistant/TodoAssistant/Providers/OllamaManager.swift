@@ -29,6 +29,7 @@ final class OllamaManager: ObservableObject {
 
     private var serverProcess: Process?
     private var healthTimer: Timer?
+    private var healthCheckAttempts = 0
     private let flog = FileLogger.shared
 
     private init() {}
@@ -40,6 +41,7 @@ final class OllamaManager: ObservableObject {
             "/opt/homebrew/bin/ollama",
             "/usr/local/bin/ollama",
             "/usr/bin/ollama",
+            "/Applications/Ollama.app/Contents/Resources/ollama",
             "\(NSHomeDirectory())/.local/bin/ollama",
             "\(NSHomeDirectory())/bin/ollama",
         ]
@@ -151,11 +153,12 @@ final class OllamaManager: ObservableObject {
 
     private func startHealthCheck() {
         stopHealthCheck()
-        var attempts = 0
-        healthTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] timer in
-            attempts += 1
+        healthCheckAttempts = 0
+        healthTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                self.healthCheckAttempts += 1
+                let attempts = self.healthCheckAttempts
                 let reachable = await self.checkReachable()
                 if reachable {
                     self.healthTimer?.invalidate()
