@@ -24,6 +24,47 @@ enum LinkRuleEngine {
     /// - Returns: An `AttributedString` with link attributes and a flag indicating whether
     ///   any links were inserted.
     static func apply(rules: [LinkRule], to text: String) -> (AttributedString, hasLinks: Bool) {
+        // Row views call this from `body`, which re-runs on every hover/focus/animation
+        // frame. Running NSDataDetector + regexes each time made animations stutter, so
+        // results are memoized per (rules, text).
+        let key = cacheKey(rules: rules, text: text)
+        if let cached = resultCache.object(forKey: key) {
+            return (cached.value, cached.hasLinks)
+        }
+        let result = compute(rules: rules, text: text)
+        resultCache.setObject(CachedResult(value: result.0, hasLinks: result.hasLinks), forKey: key)
+        return result
+    }
+
+    private final class CachedResult {
+        let value: AttributedString
+        let hasLinks: Bool
+        init(value: AttributedString, hasLinks: Bool) {
+            self.value = value
+            self.hasLinks = hasLinks
+        }
+    }
+
+    nonisolated(unsafe) private static let resultCache: NSCache<NSString, CachedResult> = {
+        let cache = NSCache<NSString, CachedResult>()
+        cache.countLimit = 2000
+        return cache
+    }()
+
+    private static func cacheKey(rules: [LinkRule], text: String) -> NSString {
+        var key = ""
+        for rule in rules where rule.isEnabled {
+            key += rule.pattern
+            key += "\u{1F}"
+            key += rule.urlTemplate
+            key += "\u{1E}"
+        }
+        key += "\u{1D}"
+        key += text
+        return key as NSString
+    }
+
+    private static func compute(rules: [LinkRule], text: String) -> (AttributedString, hasLinks: Bool) {
         let nsAttr = NSMutableAttributedString(string: text)
         let nsString = text as NSString
         let fullRange = NSRange(location: 0, length: nsString.length)

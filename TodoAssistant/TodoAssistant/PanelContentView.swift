@@ -15,6 +15,27 @@ struct ChatMessage: Identifiable, Equatable {
     }
 }
 
+// MARK: - Focus routing
+//
+// Every programmatic focus change in the panel goes through `PanelViewModel.requestFocus`.
+// Before this, each pane kept its own trigger flag and its own delayed `asyncAfter`. Those
+// raced each other: for example, the "focus chat on show" timer would fire after ⌘N and
+// pull focus back out of the new-task field. Requests carry a serial number, so the same
+// target can be requested twice in a row and still be seen as a change. Callers can also
+// tell when a newer request has superseded theirs.
+
+enum PanelFocusTarget: Equatable {
+    case chatInput
+    case taskSearch
+    case taskBoard
+    case newTask
+}
+
+struct PanelFocusRequest: Equatable {
+    let target: PanelFocusTarget
+    let serial: Int
+}
+
 // MARK: - View model
 
 @MainActor
@@ -23,8 +44,8 @@ final class PanelViewModel: ObservableObject {
     @Published var messages: [ChatMessage] = []
     @Published var isLoading = false
     @Published var errorMessage: String?
-    @Published var shouldFocusInput = false
-    @Published var focusSearchTrigger = false
+    @Published private(set) var focusRequest: PanelFocusRequest?
+    private(set) var focusSerial = 0
 
     let storeVM: TodoStoreViewModel
 
@@ -43,8 +64,9 @@ final class PanelViewModel: ObservableObject {
         "searchTasks", "search_tasks",
     ]
 
-    func focusTaskSearch() {
-        focusSearchTrigger = true
+    func requestFocus(_ target: PanelFocusTarget) {
+        focusSerial += 1
+        focusRequest = PanelFocusRequest(target: target, serial: focusSerial)
     }
 
     init(storeVM: TodoStoreViewModel) {
@@ -73,10 +95,6 @@ final class PanelViewModel: ObservableObject {
         if let toolExecObserver {
             NotificationCenter.default.removeObserver(toolExecObserver)
         }
-    }
-
-    func focusInput() {
-        shouldFocusInput = true
     }
 
     func send() {
@@ -209,7 +227,6 @@ struct PanelContentView: View {
     @ObservedObject private var shortcutSettings = ProviderSettings.shared
     @ObservedObject private var ollamaManager = OllamaManager.shared
     @FocusState private var isInputFocused: Bool
-    @State private var focusBoardTrigger = false
 
     private static let commandLikeModifiers: SwiftUI.EventModifiers = [.command, .shift, .option, .control]
 
@@ -224,17 +241,18 @@ struct PanelContentView: View {
 
             TaskBoardView(
                 storeVM: viewModel.storeVM,
-                focusBoardTrigger: $focusBoardTrigger,
-                focusSearchTrigger: $viewModel.focusSearchTrigger
+                focusRequest: viewModel.focusRequest,
+                requestFocus: { [weak viewModel] in viewModel?.requestFocus($0) },
+                currentFocusSerial: { [weak viewModel] in viewModel?.focusSerial ?? 0 }
             )
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.ultraThinMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        // Shape the material itself instead of clipShape-ing the whole 1100pt panel.
+        // A root-level clip makes every animation in either pane go through an
+        // offscreen mask pass for the full window.
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .onAppear {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                isInputFocused = true
-            }
+            // Initial chat focus is requested by PanelController.showPanel.
             if shortcutSettings.selectedProvider == .ollama {
                 Task { await ollamaManager.checkExternalServer() }
             }
@@ -244,17 +262,20 @@ struct PanelContentView: View {
                 Task { await ollamaManager.checkExternalServer() }
             }
         }
-        .onChange(of: viewModel.shouldFocusInput) { _, newValue in
-            if newValue {
+        .onChange(of: viewModel.focusRequest) { _, request in
+            if request?.target == .chatInput {
                 isInputFocused = true
-                viewModel.shouldFocusInput = false
             }
         }
         .onChange(of: viewModel.isLoading) { _, newValue in
-            if !newValue {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                    isInputFocused = true
-                }
+            guard !newValue else { return }
+            // Return to the chat box when a reply lands, but only if the user isn't
+            // typing somewhere else (task title, search, subtask) in the meantime.
+            let serial = viewModel.focusSerial
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                guard viewModel.focusSerial == serial,
+                      !(NSApp.keyWindow?.firstResponder is NSTextView) else { return }
+                viewModel.requestFocus(.chatInput)
             }
         }
     }
@@ -434,7 +455,7 @@ struct PanelContentView: View {
             }
             .onKeyPress(.tab) {
                 isInputFocused = false
-                focusBoardTrigger = true
+                viewModel.requestFocus(.taskBoard)
                 return .handled
             }
             .onKeyPress(.upArrow) {

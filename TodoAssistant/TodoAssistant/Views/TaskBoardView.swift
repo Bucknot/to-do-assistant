@@ -6,6 +6,19 @@ private func linkedAttributedString(for text: String, rules: [LinkRule]) -> (Att
     LinkRuleEngine.apply(rules: rules, to: text)
 }
 
+// MARK: - Hover reveal
+
+private extension View {
+    /// Keeps hover-only controls in the layout and just fades them. Inserting and
+    /// removing them changed the row width, which re-wrapped text and shifted every
+    /// row below on each hover. That caused most of the stutter.
+    func revealedOnHover(_ visible: Bool) -> some View {
+        opacity(visible ? 1 : 0)
+            .allowsHitTesting(visible)
+            .accessibilityHidden(!visible)
+    }
+}
+
 // MARK: - Notification for panel visibility
 
 extension Notification.Name {
@@ -18,13 +31,43 @@ enum FocusedItem: Equatable, Hashable {
     case task(UUID)
     case subtask(UUID, UUID)
     case subsubtask(UUID, UUID, UUID)
+
+    var taskID: UUID {
+        switch self {
+        case .task(let t), .subtask(let t, _), .subsubtask(let t, _, _): t
+        }
+    }
 }
 
 /// ScrollViewReader identity so focus/scroll targets a row, not the whole task card.
 enum RowScrollID: Hashable {
+    /// The whole task card (used to bring a task to the top after creating or dragging it).
     case task(UUID)
+    /// Just the task's title row. Keyboard focus scrolls to this, so a tall card doesn't
+    /// count as "visible" while its focused row is off screen.
+    case taskHeader(UUID)
+    /// Just the subtask's own row, without its sub-subtasks.
     case subtask(UUID, UUID)
     case subsubtask(UUID, UUID, UUID)
+    case newTaskField
+
+    init(_ item: FocusedItem) {
+        switch item {
+        case .task(let t): self = .taskHeader(t)
+        case .subtask(let t, let s): self = .subtask(t, s)
+        case .subsubtask(let t, let s, let ss): self = .subsubtask(t, s, ss)
+        }
+    }
+}
+
+private struct BoardScrollRequest: Equatable {
+    let id: RowScrollID
+    /// `nil` scrolls the minimum amount needed to make the row fully visible.
+    let anchor: UnitPoint?
+    /// Scrolled to first, without an anchor. Used when moving into another task card that
+    /// the lazy list may not have built yet, since rows inside an unbuilt card can't be found.
+    var via: RowScrollID? = nil
+    let serial: Int
 }
 
 // MARK: - Collapsed row outline (persisted)
@@ -62,8 +105,12 @@ private enum TaskBoardCollapsePersistence {
 struct TaskBoardView: View {
     @ObservedObject var storeVM: TodoStoreViewModel
     @ObservedObject private var providerSettings = ProviderSettings.shared
-    @Binding var focusBoardTrigger: Bool
-    @Binding var focusSearchTrigger: Bool
+    /// Latest panel-wide focus request (see `PanelFocusTarget`).
+    var focusRequest: PanelFocusRequest?
+    var requestFocus: (PanelFocusTarget) -> Void
+    /// Live serial of the latest focus request. A delayed closure must use this rather than
+    /// `focusRequest`, which is frozen to the value it had when the closure was created.
+    var currentFocusSerial: () -> Int
     @State private var newTaskText = ""
     @State private var isAddingTask = false
     @State private var collapsedTasks: Set<UUID> = TaskBoardCollapsePersistence.loadTaskIDs()
@@ -73,7 +120,7 @@ struct TaskBoardView: View {
     @State private var searchText = ""
     @State private var draggedTaskID: UUID?
     @State private var autoAddSubtaskTaskID: UUID?
-    @State private var scrollPositionID: RowScrollID?
+    @State private var scrollRequest: BoardScrollRequest?
     @State private var tabCreatedTaskID: UUID?
     @State private var focusedItem: FocusedItem?
     @State private var editingItem: FocusedItem?
@@ -141,19 +188,98 @@ struct TaskBoardView: View {
         .onChange(of: collapsedSubtasks) { _, _ in
             TaskBoardCollapsePersistence.save(taskIDs: collapsedTasks, subtaskKeys: collapsedSubtasks)
         }
-        .onChange(of: focusBoardTrigger) { _, triggered in
-            guard triggered else { return }
-            focusBoardTrigger = false
-            guard let first = flatItems.first else { return }
-            focusedItem = first
-            isBoardFocused = true
+        .onChange(of: focusRequest) { _, request in
+            guard let request else { return }
+            handleFocusRequest(request)
         }
-        .onChange(of: focusSearchTrigger) { _, triggered in
-            guard triggered else { return }
-            focusSearchTrigger = false
+    }
+
+    // MARK: - Focus requests
+
+    private func handleFocusRequest(_ request: PanelFocusRequest) {
+        switch request.target {
+        case .chatInput:
+            break // PanelContentView owns the chat field.
+        case .taskSearch:
             isBoardFocused = false
             isSearchFocused = true
+        case .taskBoard:
+            if focusedItem == nil || !flatItems.contains(focusedItem!) {
+                focusedItem = flatItems.first
+            }
+            guard focusedItem != nil else { return }
+            isBoardFocused = true
+        case .newTask:
+            beginAddingTask(serial: request.serial)
         }
+    }
+
+    /// Opens the new-task field and puts the cursor in it. Safe to call when the field is
+    /// already open, which re-focuses it instead of closing it.
+    private func beginAddingTask(serial: Int) {
+        // Commit any inline edit / subtask entry in progress by ending AppKit editing first.
+        if let window = NSApp.keyWindow, window.firstResponder is NSTextView {
+            window.makeFirstResponder(nil)
+        }
+        isBoardFocused = false
+        if !isAddingTask {
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.7)) {
+                isAddingTask = true
+            }
+        }
+        // The field sits at the top of a lazy stack. If the list is scrolled down it isn't
+        // even built yet, so bring it on screen before focusing it.
+        scroll(to: .newTaskField, anchor: .top)
+        focusNewTaskField(serial: serial, attempt: 0)
+    }
+
+    /// Focus can't land until the field exists in the window, which takes a frame or two
+    /// after `isAddingTask` flips. Keep asking until it sticks, or until a newer focus
+    /// request (e.g. the user tabbing away) supersedes this one.
+    private func focusNewTaskField(serial: Int, attempt: Int) {
+        guard isAddingTask, currentFocusSerial() == serial else { return }
+        if isNewTaskFocused { return }
+        isNewTaskFocused = true
+        guard attempt < 12 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            focusNewTaskField(serial: serial, attempt: attempt + 1)
+        }
+    }
+
+    /// Escape from an add-subtask / add-step field: select `item` and give the board the
+    /// keyboard so the arrows work right away. Without this, removing the field let AppKit
+    /// pass first responder to the next text field it found, which was the chat input.
+    private func returnToBoard(selecting item: FocusedItem) {
+        editingItem = nil
+        focusedItem = item
+        requestFocus(.taskBoard)
+        let serial = currentFocusSerial()
+        // The field is torn down on the next update. If focus got pushed elsewhere by that,
+        // claim it again (bounded, and abandoned if the user asks for focus elsewhere).
+        for delay in [0.05, 0.15, 0.3, 0.6] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                guard currentFocusSerial() == serial else { return }
+                // Check the real AppKit responder, not just `isBoardFocused`: SwiftUI can
+                // report the board as focused while a text field actually holds the keyboard.
+                let textHasFocus = isTextEditing
+                guard textHasFocus || !isBoardFocused else { return }
+                if textHasFocus { NSApp.keyWindow?.makeFirstResponder(nil) }
+                // Toggle so SwiftUI sees a change even if it believed the board was focused.
+                isBoardFocused = false
+                DispatchQueue.main.async { isBoardFocused = true }
+            }
+        }
+    }
+
+    private func scroll(to id: RowScrollID, anchor: UnitPoint? = nil, via: RowScrollID? = nil) {
+        scrollRequest = BoardScrollRequest(id: id, anchor: anchor, via: via,
+                                           serial: (scrollRequest?.serial ?? 0) + 1)
+    }
+
+    /// True while an AppKit text editor (inline edit, add-subtask field, SwiftUI text field)
+    /// owns the keyboard. Board navigation keys must leave those keystrokes alone.
+    private var isTextEditing: Bool {
+        NSApp.keyWindow?.firstResponder is NSTextView
     }
 
     // MARK: - Header
@@ -220,19 +346,14 @@ struct TaskBoardView: View {
             .keyboardShortcut("z", modifiers: [.command, .shift])
             .help("Redo (⌘⇧Z)")
 
-            Button(action: {
-                withAnimation(.spring(response: 0.35, dampingFraction: 0.7)) {
-                    isAddingTask = true
-                }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                    isNewTaskFocused = true
-                }
-            }) {
+            // ⌘N is handled panel-wide in PanelController so it works from any pane.
+            Button(action: { requestFocus(.newTask) }) {
                 Image(systemName: "plus.circle.fill")
                     .font(.system(size: 22))
                     .foregroundStyle(.tint)
             }
             .buttonStyle(.plain)
+            .help("New task (⌘N)")
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
@@ -279,7 +400,7 @@ struct TaskBoardView: View {
                         .foregroundStyle(.tertiary)
                 }
                 .buttonStyle(.plain)
-                .transition(.scale.combined(with: .opacity))
+                .transition(.opacity)
             }
         }
         .padding(.horizontal, 7)
@@ -299,6 +420,7 @@ struct TaskBoardView: View {
                 LazyVStack(spacing: 10) {
                     if isAddingTask {
                         newTaskField
+                            .id(RowScrollID.newTaskField)
                             .transition(.move(edge: .top).combined(with: .opacity))
                     }
 
@@ -309,45 +431,46 @@ struct TaskBoardView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
             }
-            .onChange(of: scrollPositionID) { _, newID in
-                if let id = newID {
-                    withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
-                        proxy.scrollTo(id, anchor: .top)
+            .onChange(of: scrollRequest) { _, request in
+                guard let request else { return }
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    if let via = request.via {
+                        proxy.scrollTo(via)
                     }
+                    proxy.scrollTo(request.id, anchor: request.anchor)
                 }
             }
             .onDrop(of: [UTType.text], delegate: FallbackDropDelegate(draggedTaskID: $draggedTaskID))
-            .onChange(of: focusedItem) { _, newVal in
+            .onChange(of: focusedItem) { oldVal, newVal in
                 guard let newVal else { return }
-                // Always scroll to the parent task so it appears at the top,
-                // regardless of whether a subtask or subsubtask is focused.
-                let target: RowScrollID = switch newVal {
-                case .task(let id): .task(id)
-                case .subtask(let t, _): .task(t)
-                case .subsubtask(let t, _, _): .task(t)
-                }
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    proxy.scrollTo(target, anchor: .top)
-                }
+                // Scroll the focused row itself (not its parent card) just enough to be
+                // fully visible, like a native list. The page only moves once the
+                // selection reaches the edge of the viewport.
+                let newTask = newVal.taskID
+                scroll(to: RowScrollID(newVal),
+                       via: oldVal?.taskID == newTask ? nil : .task(newTask))
             }
         }
         .focusable()
         .focusEffectDisabled()
         .focused($isBoardFocused)
-        .onKeyPress(.upArrow) { moveFocus(direction: -1); return .handled }
+        .onKeyPress(.upArrow) {
+            guard !isTextEditing else { return .ignored }
+            moveFocus(direction: -1)
+            return .handled
+        }
         .onKeyPress(.leftArrow) {
-            guard focusedItem != nil else { return .ignored }
-            guard let win = NSApp.keyWindow, !(win.firstResponder is NSTextView) else { return .ignored }
+            guard focusedItem != nil, !isTextEditing else { return .ignored }
             collapseFocused()
             return .handled
         }
         .onKeyPress(.rightArrow) {
-            guard focusedItem != nil else { return .ignored }
-            guard let win = NSApp.keyWindow, !(win.firstResponder is NSTextView) else { return .ignored }
+            guard focusedItem != nil, !isTextEditing else { return .ignored }
             expandFocused()
             return .handled
         }
         .onKeyPress(.downArrow) {
+            guard !isTextEditing else { return .ignored }
             if NSEvent.modifierFlags.contains(.command) {
                 createChild()
             } else {
@@ -356,10 +479,9 @@ struct TaskBoardView: View {
             return .handled
         }
         .onKeyPress(.return) {
-            guard focusedItem != nil else { return .ignored }
             // Don't intercept when any AppKit text field (InlineEditField or AddItemTextField)
             // has first responder — those handle their own Enter key via doCommandBy.
-            guard let win = NSApp.keyWindow, !(win.firstResponder is NSTextView) else { return .ignored }
+            guard focusedItem != nil, !isTextEditing else { return .ignored }
             if NSEvent.modifierFlags.contains(.command) {
                 guard editingItem == nil else { return .handled }
                 toggleFocusedComplete()
@@ -371,8 +493,7 @@ struct TaskBoardView: View {
             return .handled
         }
         .onKeyPress(.tab) {
-            guard focusedItem != nil else { return .ignored }
-            guard let win = NSApp.keyWindow, !(win.firstResponder is NSTextView) else { return .ignored }
+            guard focusedItem != nil, !isTextEditing else { return .ignored }
             isBoardFocused = false
             triggerAddChildItem = focusedItem
             return .handled
@@ -390,15 +511,16 @@ struct TaskBoardView: View {
                 // click has time to grab first-responder before we check (Bugs 3 & 5).
                 // Also ensures the committing Enter key has been fully consumed before
                 // the board becomes focusable (Bug 6).
+                let serial = currentFocusSerial()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                    guard let window = NSApp.keyWindow,
-                          !(window.firstResponder is NSTextView) else { return }
+                    // Skip if a newer focus request (⌘N, ⌘F, chat) came in meanwhile.
+                    guard currentFocusSerial() == serial, !isTextEditing else { return }
                     isBoardFocused = true
                 }
             }
         }
         .onKeyPress(.escape) {
-            guard focusedItem != nil else { return .ignored }
+            guard focusedItem != nil, !isTextEditing else { return .ignored }
             focusedItem = nil
             return .handled
         }
@@ -440,7 +562,8 @@ struct TaskBoardView: View {
             triggerAddChildItem: $triggerAddChildItem,
             editDidEnd: $editDidEnd,
             editingItem: editingItem,
-            onEditStart: { item in editingItem = item }
+            onEditStart: { item in editingItem = item },
+            onReturnToBoard: { item in returnToBoard(selecting: item) }
         )
         .onChange(of: keyboardAddSubSubtaskSubtaskID) { _, newVal in
             if task.id == keyboardAddSubSubtaskTaskID, newVal != nil {
@@ -605,7 +728,7 @@ struct TaskBoardView: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 14, weight: .medium))
                 .focused($isNewTaskFocused)
-                .onSubmit { addTask() }
+                .onSubmit { addTask(selectCreated: true) }
                 .onExitCommand { cancelAdd() }
                 .onChange(of: isNewTaskFocused) { _, focused in
                     if focused {
@@ -671,9 +794,13 @@ struct TaskBoardView: View {
 
     // MARK: - Actions
 
-    private func addTask() {
+    /// - Parameter selectCreated: when the task was submitted with Return, select the new
+    ///   task on the board so arrows / Tab / Return keep working without the mouse.
+    private func addTask(selectCreated: Bool = false) {
         let text = newTaskText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { cancelAdd(); return }
+        // Submitting moves focus out of the field; don't let the blur handler add it twice.
+        newTaskWasEverFocused = false
         withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
             newTaskText = ""
             isAddingTask = false
@@ -681,6 +808,10 @@ struct TaskBoardView: View {
         Task {
             if let newTask = try? await storeVM.addTask(text) {
                 scrollToTop(taskID: newTask.id)
+                if selectCreated {
+                    focusedItem = .task(newTask.id)
+                    requestFocus(.taskBoard)
+                }
             }
         }
     }
@@ -688,12 +819,14 @@ struct TaskBoardView: View {
     private func addTaskWithSubtasks() {
         let text = newTaskText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        newTaskWasEverFocused = false
         withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
             newTaskText = ""
             isAddingTask = false
         }
         Task {
             if let newTask = try? await storeVM.addTask(text) {
+                focusedItem = .task(newTask.id)
                 collapsedTasks.remove(newTask.id)
                 autoAddSubtaskTaskID = newTask.id
                 tabCreatedTaskID = newTask.id
@@ -703,14 +836,9 @@ struct TaskBoardView: View {
     }
 
     private func scrollToTop(taskID: UUID) {
-        // Clear first so the binding sees a change even if the same ID is set again
-        scrollPositionID = nil
+        // Wait for the insertion transition so the card has a position to scroll to.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-            var tx = Transaction(animation: .spring(response: 0.35, dampingFraction: 0.85))
-            tx.disablesAnimations = false
-            withTransaction(tx) {
-                scrollPositionID = .task(taskID)
-            }
+            scroll(to: .task(taskID), anchor: .top)
         }
     }
 
@@ -803,6 +931,8 @@ struct TaskCardView: View {
     @Binding var editDidEnd: Bool
     var editingItem: FocusedItem?
     var onEditStart: ((FocusedItem) -> Void)?
+    /// Hand keyboard focus back to the board with `item` selected (Escape from an add field).
+    var onReturnToBoard: ((FocusedItem) -> Void)?
 
     @State private var isHovered = false
     @State private var isEditing = false
@@ -844,33 +974,53 @@ struct TaskCardView: View {
                             let key = "\(task.id)-\(subtaskID)"
                             collapsedSubtasks.remove(key)
                         }
+                    },
+                    onEscape: {
+                        isInTabChain = false
+                        onReturnToBoard?(.task(task.id))
                     }
                 )
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
         .background {
-            if focusedItem == .task(task.id) {
+            let isFocused = focusedItem == .task(task.id)
+            ZStack {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.accentColor.opacity(0.08))
-            } else {
+                    .fill(.quaternary.opacity(0.35))
+                // Accent tint layered on top and faded in, so hover/focus only animate
+                // opacity (cheap) instead of re-resolving fills.
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(.quaternary.opacity(isHovered ? 0.7 : 0.35))
+                    .fill(Color.accentColor.opacity(0.10))
+                    .opacity(isFocused ? 0.8 : (isHovered ? 1 : 0))
             }
         }
         .overlay {
-            if focusedItem == .task(task.id) {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(Color.accentColor.opacity(0.3), lineWidth: 1.0)
-            } else {
+            let isFocused = focusedItem == .task(task.id)
+            ZStack {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .stroke(.quaternary.opacity(0.3), lineWidth: 0.5)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(Color.accentColor.opacity(isFocused ? 0.3 : 0.45), lineWidth: 1.0)
+                    .opacity(isFocused || isHovered ? 1 : 0)
             }
         }
-        .scaleEffect(isHovered ? 1.002 : 1.0)
-        .shadow(color: .black.opacity(isHovered ? 0.03 : 0), radius: 3, y: 1)
+        .overlay(alignment: .leading) {
+            // Accent bar that grows in from the middle of the card's leading edge.
+            Capsule()
+                .fill(Color.accentColor)
+                .frame(width: 3)
+                .padding(.vertical, 12)
+                .padding(.leading, 3)
+                .scaleEffect(x: 1, y: isHovered ? 1 : 0.2, anchor: .center)
+                .opacity(isHovered ? 1 : 0)
+                .allowsHitTesting(false)
+        }
+        // Hover effects use only opacity and transforms, which the GPU composites
+        // without re-laying out or re-rendering the card's contents.
         .onHover { hovering in
-            withAnimation(.easeInOut(duration: 0.15)) {
+            guard hovering != isHovered else { return }
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
                 isHovered = hovering
             }
         }
@@ -911,6 +1061,7 @@ struct TaskCardView: View {
     private var mainRow: some View {
         HStack(spacing: 10) {
             StatusDotView(status: task.status, bounce: statusBounce)
+                .scaleEffect(isHovered ? 1.08 : 1.0)
                 .onTapGesture { cycleStatus() }
 
             if isEditing {
@@ -967,7 +1118,7 @@ struct TaskCardView: View {
                     .onTapGesture { onToggleExpand() }
             }
 
-            if isHovered {
+            Group {
                 Button(action: {
                     withAnimation(.spring(response: 0.3)) {
                         isAddingSubtask = true
@@ -983,7 +1134,6 @@ struct TaskCardView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .transition(.scale.combined(with: .opacity))
                 .help("Add subtask")
 
                 Button(action: deleteTask) {
@@ -992,14 +1142,15 @@ struct TaskCardView: View {
                         .foregroundStyle(.red.opacity(0.6))
                 }
                 .buttonStyle(.plain)
-                .transition(.scale.combined(with: .opacity))
             }
+            .revealedOnHover(isHovered)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
         .simultaneousGesture(TapGesture().onEnded {
             onFocus?(.task(task.id))
         })
+        .id(RowScrollID.taskHeader(task.id))
     }
 
     private var subtaskBadge: some View {
@@ -1042,7 +1193,8 @@ struct TaskCardView: View {
                     triggerAddChildItem: $triggerAddChildItem,
                     editDidEnd: $editDidEnd,
                     editingItem: editingItem,
-                    onEditStart: onEditStart
+                    onEditStart: onEditStart,
+                    onReturnToBoard: onReturnToBoard
                 )
                 .onChange(of: addSubSubtaskForSubtaskID) { _, newVal in
                     if newVal == subtask.id {
@@ -1151,6 +1303,7 @@ struct SubtaskRowView: View {
     @Binding var editDidEnd: Bool
     var editingItem: FocusedItem?
     var onEditStart: ((FocusedItem) -> Void)?
+    var onReturnToBoard: ((FocusedItem) -> Void)?
 
     @State private var isHovered = false
     @State private var isEditing = false
@@ -1169,6 +1322,7 @@ struct SubtaskRowView: View {
                 .simultaneousGesture(TapGesture().onEnded {
                     onFocus?(.subtask(taskID, subtask.id))
                 })
+                .id(RowScrollID.subtask(taskID, subtask.id))
             if !subtask.subsubtasks.isEmpty && isExpanded {
                 subsubtaskSection
             }
@@ -1183,12 +1337,14 @@ struct SubtaskRowView: View {
                             isAddingFirstSubSubtask = false
                         }
                         onSubSubtaskEditingDone?()
+                    },
+                    onEscape: {
+                        onReturnToBoard?(.subtask(taskID, subtask.id))
                     }
                 )
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .id(RowScrollID.subtask(taskID, subtask.id))
         .onChange(of: autoAddSubSubtask) { _, newVal in
             if newVal {
                 withAnimation(.spring(response: 0.3)) {
@@ -1288,7 +1444,7 @@ struct SubtaskRowView: View {
                     .onTapGesture { toggleExpand() }
             }
 
-            if isHovered {
+            Group {
                 Button(action: {
                     withAnimation(.spring(response: 0.3)) {
                         isAddingFirstSubSubtask = true
@@ -1305,29 +1461,38 @@ struct SubtaskRowView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .transition(.scale.combined(with: .opacity))
                 .help("Add sub-subtask")
             }
+            .revealedOnHover(isHovered)
 
-            if isHovered {
+            Group {
                 Button(action: deleteSubtask) {
                     Image(systemName: "xmark")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(.red.opacity(0.5))
                 }
                 .buttonStyle(.plain)
-                .transition(.scale.combined(with: .opacity))
             }
+            .revealedOnHover(isHovered)
         }
+        .offset(x: isHovered ? 3 : 0)
         .padding(.horizontal, 12)
         .padding(.leading, 22)
         .padding(.vertical, 5)
-        .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(focusedItem == .subtask(taskID, subtask.id) ? Color.accentColor.opacity(0.08) : Color.clear)
-        )
+        .background {
+            ZStack {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Color.accentColor.opacity(0.08))
+                    .opacity(focusedItem == .subtask(taskID, subtask.id) ? 1 : 0)
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Color.primary.opacity(0.06))
+                    .opacity(isHovered ? 1 : 0)
+            }
+            .padding(.horizontal, 6)
+        }
         .onHover { hovering in
-            withAnimation(.easeInOut(duration: 0.12)) {
+            guard hovering != isHovered else { return }
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
                 isHovered = hovering
             }
         }
@@ -1496,28 +1661,38 @@ struct SubSubtaskRowView: View {
                 })
             }
 
-            if isHovered {
+            Group {
                 Button(action: deleteSubSubtask) {
                     Image(systemName: "xmark")
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(.red.opacity(0.5))
                 }
                 .buttonStyle(.plain)
-                .transition(.scale.combined(with: .opacity))
             }
+            .revealedOnHover(isHovered)
         }
+        .offset(x: isHovered ? 3 : 0)
         .padding(.horizontal, 14)
         .padding(.leading, 46)
         .padding(.vertical, 4)
-        .background(
-            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .fill(focusedItem == .subsubtask(taskID, subtaskID, subsubtask.id) ? Color.accentColor.opacity(0.08) : Color.clear)
-        )
+        .background {
+            ZStack {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.accentColor.opacity(0.08))
+                    .opacity(focusedItem == .subsubtask(taskID, subtaskID, subsubtask.id) ? 1 : 0)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.primary.opacity(0.05))
+                    .opacity(isHovered ? 1 : 0)
+            }
+            .padding(.leading, 40)
+            .padding(.trailing, 6)
+        }
         .simultaneousGesture(TapGesture().onEnded {
             onFocus?(.subsubtask(taskID, subtaskID, subsubtask.id))
         })
         .onHover { hovering in
-            withAnimation(.easeInOut(duration: 0.12)) {
+            guard hovering != isHovered else { return }
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
                 isHovered = hovering
             }
         }
@@ -1607,6 +1782,38 @@ struct SubSubtaskRowView: View {
     }
 }
 
+// MARK: - First-responder claiming
+
+@MainActor
+enum FirstResponderClaim {
+    /// Makes `view` first responder, retrying while it isn't in a window yet or AppKit
+    /// refuses. This is the case while SwiftUI is still inserting the row, which is
+    /// why newly created subtask fields sometimes never got the cursor. It only retries on
+    /// failure, so it never fights the user for focus once it has succeeded.
+    static func claim(_ view: NSView, attempt: Int = 0, onSuccess: ((NSView) -> Void)? = nil) {
+        if let window = view.window, window.makeFirstResponder(view) {
+            if !window.isKeyWindow { window.makeKey() }
+            // Reveal the field if it was inserted below the visible part of the list.
+            view.scrollToVisible(view.bounds)
+            onSuccess?(view)
+            return
+        }
+        guard attempt < 20 else { return } // ~0.6s, then give up quietly.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak view] in
+            guard let view else { return }
+            claim(view, attempt: attempt + 1, onSuccess: onSuccess)
+        }
+    }
+
+    /// True if `view` (or the field editor working on its behalf) has keyboard focus.
+    static func isFocused(_ view: NSView) -> Bool {
+        guard let responder = view.window?.firstResponder else { return false }
+        if responder === view { return true }
+        if let editor = responder as? NSTextView, editor.delegate === view as AnyObject { return true }
+        return false
+    }
+}
+
 // MARK: - Add item text field (keeps focus on Return for sequential entry)
 
 struct AddItemTextField: NSViewRepresentable {
@@ -1618,6 +1825,8 @@ struct AddItemTextField: NSViewRepresentable {
     var onCancel: () -> Void
     var onFocusLost: (String) -> Void
     var onTabWithText: ((String) -> Void)?
+    /// Called on Escape instead of `onCancel` when set.
+    var onEscape: (() -> Void)? = nil
 
     func makeNSView(context: Context) -> NSTextField {
         let tf = NSTextField()
@@ -1638,8 +1847,9 @@ struct AddItemTextField: NSViewRepresentable {
         }
         guard context.coordinator.autoFocus, !context.coordinator.didFocus else { return }
         context.coordinator.didFocus = true
+        context.coordinator.field = tf
         DispatchQueue.main.async {
-            tf.window?.makeFirstResponder(tf)
+            FirstResponderClaim.claim(tf)
         }
     }
 
@@ -1649,6 +1859,7 @@ struct AddItemTextField: NSViewRepresentable {
         var parent: AddItemTextField
         var isEditing = false
         var didFocus = false
+        weak var field: NSTextField?
         var autoFocus: Bool { parent.autoFocus }
         private var escapeMonitor: Any?
         /// Suppresses `onFocusLost` for the Tab→sub-subtask transition.
@@ -1662,8 +1873,17 @@ struct AddItemTextField: NSViewRepresentable {
             self.parent = parent
             super.init()
             escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self, event.keyCode == 53 else { return event }
-                self.parent.onCancel()
+                // Only react to Escape aimed at *this* field. Previously every live field
+                // swallowed every Escape in the app.
+                guard let self, event.keyCode == 53,
+                      let field = self.field, FirstResponderClaim.isFocused(field) else { return event }
+                // Escape discards: the blur that follows must not save the half-typed text.
+                self.suppressNextFocusLost = true
+                // Resign cleanly *before* the field is removed. Otherwise AppKit picks the
+                // next text field in the window (the chat box) as it tears this one down.
+                self.keepEditing = false
+                field.window?.makeFirstResponder(nil)
+                (self.parent.onEscape ?? self.parent.onCancel)()
                 return nil
             }
         }
@@ -1684,6 +1904,7 @@ struct AddItemTextField: NSViewRepresentable {
 
         func controlTextDidBeginEditing(_ obj: Notification) {
             isEditing = true
+            if field == nil { field = obj.object as? NSTextField }
         }
 
         func controlTextDidEndEditing(_ obj: Notification) {
@@ -1720,6 +1941,10 @@ struct AddItemTextField: NSViewRepresentable {
                     (control as? NSTextField)?.stringValue = ""
                     parent.text = ""
                     parent.onReturnAndContinue(trimmed)
+                    // AppKit doesn't always ask `textShouldEndEditing` after a handled Return.
+                    // A leftover flag made the field refuse the *next* real focus change
+                    // (e.g. Escape back to the board), so clear it once this event is done.
+                    DispatchQueue.main.async { [weak self] in self?.keepEditing = false }
                 }
                 return true
             }
@@ -1746,6 +1971,8 @@ struct AddSubSubtaskRow: View {
     let storeVM: TodoStoreViewModel
     var autoActivate: Bool = false
     var onDismissed: (() -> Void)?
+    /// Escape pressed: the board should take keyboard focus back.
+    var onEscape: (() -> Void)?
 
     @State private var text = ""
     @State private var isAdding = false
@@ -1772,7 +1999,11 @@ struct AddSubSubtaskRow: View {
                         }
                         cancel()
                     },
-                    onTabWithText: nil
+                    onTabWithText: nil,
+                    onEscape: {
+                        onEscape?()
+                        cancel()
+                    }
                 )
             }
             .padding(.horizontal, 12)
@@ -1818,6 +2049,8 @@ struct AddSubtaskRow: View {
     var onActivated: (() -> Void)?
     var onDismissed: (() -> Void)?
     var onTabAfterAdd: ((_ subtaskID: UUID) -> Void)?
+    /// Escape pressed: the board should take keyboard focus back.
+    var onEscape: (() -> Void)?
 
     @State private var isAdding = false
     @State private var text = ""
@@ -1855,6 +2088,10 @@ struct AddSubtaskRow: View {
                                     }
                                 }
                             }
+                        },
+                        onEscape: {
+                            onEscape?()
+                            cancel()
                         }
                     )
 
@@ -1973,18 +2210,23 @@ struct InlineEditField: NSViewRepresentable {
         context.coordinator.didFocus = true
         let savedClickX = clickX
         DispatchQueue.main.async {
-            guard let window = tv.window, window.makeFirstResponder(tv) else { return }
-            let length = tv.string.utf16.count
-            let offset: Int
-            if let x = savedClickX {
-                let pt = NSPoint(x: x + tv.textContainerOrigin.x, y: tv.bounds.midY)
-                offset = min(tv.characterIndexForInsertion(at: pt), length)
-            } else {
-                offset = length
+            FirstResponderClaim.claim(tv) { _ in
+                Self.placeCursor(in: tv, clickX: savedClickX)
             }
-            tv.setSelectedRange(NSRange(location: offset, length: 0))
-            tv.scrollRangeToVisible(tv.selectedRange())
         }
+    }
+
+    private static func placeCursor(in tv: NSTextView, clickX savedClickX: CGFloat?) {
+        let length = tv.string.utf16.count
+        let offset: Int
+        if let x = savedClickX {
+            let pt = NSPoint(x: x + tv.textContainerOrigin.x, y: tv.bounds.midY)
+            offset = min(tv.characterIndexForInsertion(at: pt), length)
+        } else {
+            offset = length
+        }
+        tv.setSelectedRange(NSRange(location: offset, length: 0))
+        tv.scrollRangeToVisible(tv.selectedRange())
     }
 
     /// Reports the height needed to show the wrapped text so SwiftUI resizes the row.

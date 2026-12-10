@@ -428,7 +428,10 @@ final class TodoStoreViewModel: ObservableObject {
     func reload() async {
         do {
             let newTasks = try await store.loadTasks()
-            withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
+            // Skip identical reloads (e.g. storeUpdated echoes) so they don't diff and
+            // re-render the whole board mid-animation.
+            guard newTasks != tasks else { return }
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
                 tasks = newTasks
             }
         } catch {

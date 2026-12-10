@@ -36,6 +36,12 @@ final class PanelController: ObservableObject {
         if panel == nil {
             let contentView = PanelContentView(viewModel: viewModel)
             let hostingView = NSHostingView(rootView: contentView)
+            // Round the corners at the layer level (cheap, done by the compositor) rather
+            // than with a SwiftUI clipShape over the whole view tree.
+            hostingView.wantsLayer = true
+            hostingView.layer?.cornerRadius = 16
+            hostingView.layer?.cornerCurve = .continuous
+            hostingView.layer?.masksToBounds = true
 
             let screenHeight = NSScreen.main?.visibleFrame.height ?? 900
             let panelHeight = floor(screenHeight * 0.75)
@@ -64,9 +70,14 @@ final class PanelController: ObservableObject {
             panel?.animator().alphaValue = 1.0
         }
 
+        // Default to the chat box, unless the user already asked for something else
+        // (e.g. pressed ⌘N) in the moment between the hotkey and this firing.
+        let serialAtShow = viewModel.focusSerial
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-            self?.panel?.makeKeyAndOrderFront(nil)
-            self?.viewModel.focusInput()
+            guard let self else { return }
+            self.panel?.makeKeyAndOrderFront(nil)
+            guard self.viewModel.focusSerial == serialAtShow else { return }
+            self.viewModel.requestFocus(.chatInput)
         }
 
         startClickOutsideMonitor()
@@ -124,11 +135,25 @@ final class PanelController: ObservableObject {
         panelKeyCommandMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
             guard self.panel?.isKeyWindow == true else { return event }
-            guard event.modifierFlags.contains(.command) else { return event }
-            let ch = event.charactersIgnoringModifiers?.lowercased() ?? ""
-            guard ch == "f" else { return event }
-            self.viewModel.focusTaskSearch()
-            return nil
+            return self.handlePanelKeyCommand(event) ? nil : event
+        }
+    }
+
+    /// Panel-wide ⌘ shortcuts. They live here, not in `.keyboardShortcut` on buttons, so they
+    /// work the same no matter which pane or text field has focus. A SwiftUI shortcut depends
+    /// on the button being on screen and on the focused text field not eating the key first.
+    private func handlePanelKeyCommand(_ event: NSEvent) -> Bool {
+        let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        guard mods == .command else { return false }
+        switch event.charactersIgnoringModifiers?.lowercased() {
+        case "f":
+            viewModel.requestFocus(.taskSearch)
+            return true
+        case "n":
+            viewModel.requestFocus(.newTask)
+            return true
+        default:
+            return false
         }
     }
 
