@@ -126,6 +126,16 @@ SHARED_SOURCES=(
     "$APP_SRC/Providers/ChatGPTProvider.swift"
     "$APP_SRC/Providers/ClaudeProvider.swift"
     "$APP_SRC/Providers/GeminiProvider.swift"
+    "$APP_SRC/AppIntents/Enums/TaskAppEnums.swift"
+    "$APP_SRC/AppIntents/Entities/TaskEntities.swift"
+    "$APP_SRC/AppIntents/Queries/TaskQueries.swift"
+    "$APP_SRC/AppIntents/Spotlight/SpotlightIndexer.swift"
+    "$APP_SRC/AppIntents/Views/TaskSnippetViews.swift"
+    "$APP_SRC/AppIntents/Intents/QueryIntents.swift"
+    "$APP_SRC/AppIntents/Intents/CreateIntents.swift"
+    "$APP_SRC/AppIntents/Intents/EditIntents.swift"
+    "$APP_SRC/AppIntents/Intents/DeleteIntents.swift"
+    "$APP_SRC/AppIntents/Intents/HistoryIntents.swift"
 )
 
 # Test-runner-specific sources
