@@ -53,6 +53,8 @@ final class PanelViewModel: ObservableObject {
     private var historyIndex = -1
     private var currentProvider: (any ModelProvider)?
     private var currentProviderKind: ModelProviderKind?
+    /// Ollama's thinking setting the current provider was built with; changing it rebuilds.
+    private var currentOllamaThinking: Bool?
     nonisolated(unsafe) private var toolExecObserver: (any NSObjectProtocol)?
     private var currentTask: Task<Void, Never>?
 
@@ -176,6 +178,7 @@ final class PanelViewModel: ObservableObject {
             await currentProvider?.resetSession()
             currentProvider = nil
             currentProviderKind = nil
+            currentOllamaThinking = nil
         }
     }
 
@@ -183,7 +186,9 @@ final class PanelViewModel: ObservableObject {
         let settings = ProviderSettings.shared
         let wantedKind = settings.selectedProvider
 
-        if let existing = currentProvider, currentProviderKind == wantedKind {
+        let wantedThinking: Bool? = wantedKind == .ollama ? settings.ollamaThinking : nil
+        if let existing = currentProvider, currentProviderKind == wantedKind,
+           currentOllamaThinking == wantedThinking {
             return existing
         }
 
@@ -206,7 +211,8 @@ final class PanelViewModel: ObservableObject {
                                        baseURL: "https://api.groq.com/openai/v1", kind: .groq)
         case .ollama:
             provider = OllamaProvider(storeVM: storeVM, baseURL: settings.ollamaBaseURL,
-                                      model: settings.ollamaModel)
+                                      model: settings.ollamaModel,
+                                      thinking: settings.ollamaThinking)
         case .openAICompatible:
             provider = ChatGPTProvider(storeVM: storeVM, apiKey: settings.customAPIKey,
                                        model: settings.customModel,
@@ -215,6 +221,7 @@ final class PanelViewModel: ObservableObject {
 
         currentProvider = provider
         currentProviderKind = wantedKind
+        currentOllamaThinking = wantedThinking
         FileLogger.shared.info("Created new provider: \(wantedKind.displayName)", category: "Assistant")
         return provider
     }

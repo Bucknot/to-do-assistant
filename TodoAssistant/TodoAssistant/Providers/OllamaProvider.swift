@@ -5,16 +5,20 @@ actor OllamaProvider: ModelProvider {
     private let toolExec: ToolExecutor
     private let baseURL: String
     private let model: String
+    /// Sent as Ollama's `think` flag. `nil` once we learn the model has no thinking mode.
+    private var think: Bool?
     private let flog = FileLogger.shared
 
     private var conversationMessages: [OllamaMessage] = []
 
     private static let maxIterations = 5
 
-    init(storeVM: TodoStoreViewModel, baseURL: String = "http://127.0.0.1:11434", model: String = "llama3.2") {
+    init(storeVM: TodoStoreViewModel, baseURL: String = "http://127.0.0.1:11434", model: String = "llama3.2",
+         thinking: Bool = false) {
         self.toolExec = ToolExecutor(storeVM: storeVM)
         self.baseURL = baseURL
         self.model = model
+        self.think = thinking
     }
 
     var isAvailable: Bool {
@@ -75,8 +79,9 @@ actor OllamaProvider: ModelProvider {
                 }
 
                 conversationMessages = messages
-                flog.info("Ollama: response (\(text.count) chars)", category: "Ollama")
-                return text.isEmpty ? "Done." : text
+                let reply = SystemPrompt.stripInternalIDs(text)
+                flog.info("Ollama: response (\(reply.count) chars)", category: "Ollama")
+                return reply.isEmpty ? "Done." : reply
             }
 
             for tc in effectiveToolCalls {
@@ -222,7 +227,8 @@ actor OllamaProvider: ModelProvider {
             messages: messages,
             tools: Self.tools,
             stream: false,
-            keepAlive: "15m"
+            keepAlive: "15m",
+            think: think
         )
         request.httpBody = try JSONEncoder().encode(body)
 
@@ -237,6 +243,12 @@ actor OllamaProvider: ModelProvider {
 
         guard let status = (httpResponse as? HTTPURLResponse)?.statusCode, (200...299).contains(status) else {
             let text = String(data: data, encoding: .utf8) ?? "Unknown error"
+            // Models without a thinking mode may reject the flag; drop it and retry once.
+            if think != nil, text.lowercased().contains("think") {
+                flog.info("Ollama: \(model) rejected think flag, retrying without it", category: "Ollama")
+                think = nil
+                return try await chat(messages: messages, iteration: iteration)
+            }
             throw OllamaError.apiError(text)
         }
         return try JSONDecoder().decode(OllamaChatResponse.self, from: data)
@@ -827,11 +839,23 @@ actor OllamaProvider: ModelProvider {
         )),
         OllamaTool(function: OllamaToolDef(
             name: "addSubtask",
-            description: "Add a new subtask to an existing task.",
+            description: "Add a new subtask to an existing task. Do NOT use this for details about an existing subtask — use addSubSubtask for those.",
             parameters: .init(properties: [
                 "taskID": .init(type: "string", description: "Parent task ID from the task list"),
                 "subtaskDescription": .init(type: "string", description: "Description of the new subtask"),
+                "subsubtasks": .init(type: "array", description: "Optional detailed steps inside this new subtask", items: .init(type: "string")),
             ], required: ["taskID", "subtaskDescription"])
+        )),
+        // Was missing: the prompt told the model to call addSubSubtask, but Ollama was never
+        // given the tool, so it fell back to adding more subtasks instead.
+        OllamaTool(function: OllamaToolDef(
+            name: "addSubSubtask",
+            description: "Add a sub-subtask (a detailed step) under an EXISTING subtask. Use when the user adds details, topics, or steps to something that is already a subtask.",
+            parameters: .init(properties: [
+                "taskID": .init(type: "string", description: "Parent task ID"),
+                "subtaskID": .init(type: "string", description: "The existing subtask's ID"),
+                "subsubtaskDescription": .init(type: "string", description: "Description of the new sub-subtask"),
+            ], required: ["taskID", "subtaskID", "subsubtaskDescription"])
         )),
         OllamaTool(function: OllamaToolDef(
             name: "completeSubtask",
@@ -850,19 +874,21 @@ actor OllamaProvider: ModelProvider {
         )),
         OllamaTool(function: OllamaToolDef(
             name: "updateItem",
-            description: "Update the description text of a task or subtask. Call this when the user provides new information, renames something, or adds details. The newDescription must contain the complete updated text.",
+            description: "Rewrite the text of a task, subtask, or sub-subtask. Use for renames or facts about the item itself (dates, availability). NOT for adding steps — new steps or topics under a subtask go in addSubSubtask.",
             parameters: .init(properties: [
                 "taskID": .init(type: "string", description: "Task ID"),
                 "subtaskID": .init(type: "string", description: "Subtask ID (omit when updating a task)"),
+                "subsubtaskID": .init(type: "string", description: "Sub-subtask ID (only when updating a sub-subtask)"),
                 "newDescription": .init(type: "string", description: "The complete new description text"),
             ], required: ["taskID", "newDescription"])
         )),
         OllamaTool(function: OllamaToolDef(
             name: "setStatus",
-            description: "Change the status of a task or subtask. Use open for delayed/blocked items, in_progress for started items, completed for finished items.",
+            description: "Change the status of a task, subtask, or sub-subtask. Use open for delayed/blocked items, in_progress for started items, completed for finished items.",
             parameters: .init(properties: [
                 "taskID": .init(type: "string", description: "Task ID"),
                 "subtaskID": .init(type: "string", description: "Subtask ID (omit when changing task status)"),
+                "subsubtaskID": .init(type: "string", description: "Sub-subtask ID (only when changing a sub-subtask)"),
                 "status": .init(type: "string", description: "New status: open, in_progress, or completed"),
             ], required: ["taskID", "status"])
         )),
@@ -910,9 +936,11 @@ private struct OllamaChatRequest: Codable {
     let stream: Bool
     /// Keeps model loaded between turns so follow-up prompts avoid cold-load stalls.
     let keepAlive: String
+    /// Ollama's reasoning toggle. Omitted from the JSON when nil.
+    let think: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case model, messages, tools, stream
+        case model, messages, tools, stream, think
         case keepAlive = "keep_alive"
     }
 }

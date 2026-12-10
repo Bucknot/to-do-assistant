@@ -118,6 +118,12 @@ final class ProviderSettings: ObservableObject {
     @Published var ollamaAutoStart: Bool {
         didSet { UserDefaults.standard.set(ollamaAutoStart, forKey: "ollamaAutoStart") }
     }
+    /// Lets reasoning models (Qwen 3, DeepSeek-R1, …) "think" before answering. Off by
+    /// default: on a local model it costs ~500–1000 hidden tokens per turn (5–10s each)
+    /// for little gain on simple task edits.
+    @Published var ollamaThinking: Bool {
+        didSet { UserDefaults.standard.set(ollamaThinking, forKey: "ollamaThinking") }
+    }
 
     // OpenAI-Compatible (custom) — API key stored in Keychain
     @Published var customBaseURL: String {
@@ -186,6 +192,7 @@ final class ProviderSettings: ObservableObject {
         self.ollamaBaseURL = d.string(forKey: "ollamaBaseURL") ?? "http://127.0.0.1:11434"
         self.ollamaModel   = d.string(forKey: "ollamaModel") ?? "llama3.2"
         self.ollamaAutoStart = d.bool(forKey: "ollamaAutoStart")
+        self.ollamaThinking = d.bool(forKey: "ollamaThinking")
         self.customBaseURL = d.string(forKey: "customBaseURL") ?? "https://api.example.com/v1"
         self.customModel   = d.string(forKey: "customModel") ?? ""
 

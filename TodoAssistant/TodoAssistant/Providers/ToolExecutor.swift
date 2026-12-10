@@ -28,21 +28,20 @@ struct ToolExecutor: Sendable {
             let desc = Self.stringValue(arguments["taskDescription"]) ?? ""
             let task = try await storeVM.addTask(desc)
             let shortID = String(task.id.uuidString.prefix(8))
-            if let subs = arguments["subtasks"] as? [String] {
-                for sub in subs {
-                    try await storeVM.addSubtask(taskID: task.id, description: sub)
-                }
-                return "Task '\(desc)' created with \(subs.count) subtask(s). taskID=\(shortID)"
+            let subs = Self.stringList(arguments["subtasks"])
+            guard !subs.isEmpty else {
+                return "Task '\(desc)' created. taskID=\(shortID)"
             }
-            if let subs = arguments["subtasks"] as? [Any] {
-                for sub in subs {
-                    if let s = sub as? String {
-                        try await storeVM.addSubtask(taskID: task.id, description: s)
-                    }
-                }
-                return "Task '\(desc)' created with \(subs.count) subtask(s). taskID=\(shortID)"
+            var created: [String] = []
+            for sub in subs {
+                let s = try await storeVM.addSubtask(taskID: task.id, description: sub)
+                created.append("'\(s.description)' (subtaskID=\(s.id.uuidString.prefix(8)))")
             }
-            return "Task '\(desc)' created. taskID=\(shortID)"
+            // Name every subtask. A bare count ("with 3 subtask(s)") led local models to
+            // assume the subtasks still needed adding, and they added each one again.
+            return "Task '\(desc)' created. taskID=\(shortID). Its subtasks were ALL created already: "
+                + created.joined(separator: ", ")
+                + ". Do NOT call addSubtask for them."
 
         case "addSubtask":
             let allTasks = try await storeVM.store.loadTasks()
@@ -57,22 +56,22 @@ struct ToolExecutor: Sendable {
                 return "Error: No tasks found to add a subtask to."
             }
             let desc = Self.stringValue(arguments["subtaskDescription"]) ?? ""
+            // Models sometimes repeat an add they already made (e.g. right after creating
+            // the task with the same subtasks). Treat an exact repeat as a no-op.
+            if let parent = allTasks.first(where: { $0.id == taskID }),
+               let existing = parent.subtasks.first(where: { Self.sameText($0.description, desc) }) {
+                return "Subtask '\(existing.description)' already exists (subtaskID=\(existing.id.uuidString.prefix(8))). Nothing added."
+            }
             let sub = try await storeVM.addSubtask(taskID: taskID, description: desc)
-            if let subs = arguments["subsubtasks"] as? [String], !subs.isEmpty {
+            let subs = Self.stringList(arguments["subsubtasks"])
+            if !subs.isEmpty {
                 for s in subs {
                     try await storeVM.addSubSubtask(taskID: taskID, subtaskID: sub.id, description: s)
                 }
-                return "Subtask '\(sub.description)' added with \(subs.count) sub-subtask(s)."
+                return "Subtask '\(sub.description)' added (subtaskID=\(sub.id.uuidString.prefix(8))) with sub-subtasks: "
+                    + subs.map { "'\($0)'" }.joined(separator: ", ") + "."
             }
-            if let subs = arguments["subsubtasks"] as? [Any], !subs.isEmpty {
-                for s in subs {
-                    if let str = s as? String {
-                        try await storeVM.addSubSubtask(taskID: taskID, subtaskID: sub.id, description: str)
-                    }
-                }
-                return "Subtask '\(sub.description)' added with \(subs.count) sub-subtask(s)."
-            }
-            return "Subtask '\(sub.description)' added."
+            return "Subtask '\(sub.description)' added (subtaskID=\(sub.id.uuidString.prefix(8)))."
 
         case "addSubSubtask":
             let allTasks = try await storeVM.store.loadTasks()
@@ -84,6 +83,10 @@ struct ToolExecutor: Sendable {
                 return "Error: subtaskID is required and must be a valid UUID or 8-character prefix."
             }
             let desc = Self.stringValue(arguments["subsubtaskDescription"]) ?? ""
+            if let parent = task.subtasks.first(where: { $0.id == subtaskID }),
+               let existing = parent.subsubtasks.first(where: { Self.sameText($0.description, desc) }) {
+                return "Sub-subtask '\(existing.description)' already exists. Nothing added."
+            }
             let ss = try await storeVM.addSubSubtask(taskID: taskID, subtaskID: subtaskID, description: desc)
             return "Sub-subtask '\(ss.description)' added."
 
@@ -238,6 +241,24 @@ struct ToolExecutor: Sendable {
     }
 
     // MARK: - Value coercion helpers
+
+    /// Accepts `[String]` or a heterogeneous JSON array; drops blanks.
+    static func stringList(_ value: Any?) -> [String] {
+        let raw: [Any] = (value as? [String]) ?? (value as? [Any]) ?? []
+        return raw.compactMap { $0 as? String }
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    /// Same item text, ignoring case, surrounding whitespace and trailing punctuation.
+    static func sameText(_ a: String, _ b: String) -> Bool {
+        func norm(_ s: String) -> String {
+            s.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+                .lowercased()
+                .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+        return !norm(a).isEmpty && norm(a) == norm(b)
+    }
 
     static func stringValue(_ value: Any?) -> String? {
         value as? String

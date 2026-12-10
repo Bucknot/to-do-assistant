@@ -455,6 +455,11 @@ struct SettingsView: View {
                 .font(.system(size: 11))
                 .toggleStyle(.checkbox)
 
+            Toggle("Let reasoning models think before answering (much slower)", isOn: $settings.ollamaThinking)
+                .font(.system(size: 11))
+                .toggleStyle(.checkbox)
+                .help("For models like Qwen 3 or DeepSeek-R1. Off skips the hidden reasoning step, which is usually 5–10× faster.")
+
             Divider()
 
             // Server URL
