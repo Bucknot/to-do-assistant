@@ -7,7 +7,10 @@ struct SetStatusTool: Tool {
     let description = """
         Changes the status of a task, subtask, or sub-subtask to "open", "in_progress", or "completed". \
         Use this when an item is blocked, delayed, resumed, or needs a status change other than simple completion. \
-        When a sub-subtask is delayed, also set its parent subtask/task to the appropriate status.
+        When a sub-subtask is delayed, also set its parent subtask/task to the appropriate status. \
+        WARNING: omitting subtaskID changes the whole task, and setting a task to completed also marks ALL \
+        of its subtasks and sub-subtasks completed. To finish only one item, pass its subtaskID (and \
+        subsubtaskID); never set the whole task to completed unless the user said the entire task is done.
         """
 
     @Generable

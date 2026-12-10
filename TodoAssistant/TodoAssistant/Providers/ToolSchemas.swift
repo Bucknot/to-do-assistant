@@ -103,7 +103,7 @@ enum ToolSchemas {
             "type": "function",
             "function": [
                 "name": "setStatus",
-                "description": "Change the status of a task, subtask, or sub-subtask. Use open for delayed/blocked, in_progress for started, completed for finished.",
+                "description": "Change the status of a task, subtask, or sub-subtask. Use open for delayed/blocked, in_progress for started, completed for finished. WARNING: omitting subtaskID changes the whole TASK, and setting a task to completed also marks ALL of its subtasks and sub-subtasks completed. To finish only one item, pass its subtaskID (and subsubtaskID); never set the whole task to completed unless the user said the entire task is done.",
                 "parameters": [
                     "type": "object",
                     "properties": [
