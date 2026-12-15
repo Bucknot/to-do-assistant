@@ -13,7 +13,19 @@ set -euo pipefail
 #   ./build.sh
 #
 # The NOTARYTOOL_* variables are read only when SIGN_IDENTITY is not "-".
+#
+# Build and install into /Applications (quits the running app, replaces it, relaunches):
+#   ./build.sh --install
 # ─────────────────────────────────────────────────────────────────────────────
+
+INSTALL=0
+for arg in "$@"; do
+    case "$arg" in
+        --install) INSTALL=1 ;;
+        *) echo "Unknown option: $arg" >&2; exit 2 ;;
+    esac
+done
+INSTALL_DIR="/Applications"
 
 # Default to ad-hoc signing; override by setting SIGN_IDENTITY in the environment
 SIGN_IDENTITY="${SIGN_IDENTITY:--}"
@@ -26,6 +38,10 @@ EXECUTABLE_NAME="TodoAssistant"
 PROJECT_ROOT="$(cd "$(dirname "$0")" && pwd)"
 APP_VERSION="$(cat "$PROJECT_ROOT/VERSION" | tr -d '[:space:]')"
 BUILD_NUMBER="$(git -C "$PROJECT_ROOT" rev-list --count HEAD 2>/dev/null || echo 0)"
+GIT_COMMIT="$(git -C "$PROJECT_ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+if [ -n "$(git -C "$PROJECT_ROOT" status --porcelain -- TodoAssistant 2>/dev/null)" ]; then
+    GIT_COMMIT="${GIT_COMMIT}-dirty"
+fi
 SWIFT_SRC_DIR="$PROJECT_ROOT/TodoAssistant/TodoAssistant"
 BUILD_DIR="$PROJECT_ROOT/build"
 APP_BUNDLE="$BUILD_DIR/$APP_NAME.app"
@@ -66,6 +82,20 @@ if command -v xcodebuild >/dev/null 2>&1 && [ -f "$PROJECT_ROOT/TodoAssistant/To
         CONFIGURATION_BUILD_DIR="$BUILD_DIR" \
         build
     ok "xcodebuild succeeded"
+
+    # Info.plist hardcodes the version, so every build used to report "2.0 (2)" and an old
+    # copy was indistinguishable from a new one. Stamp the real version and source commit.
+    step "Stamping version $APP_VERSION (build $BUILD_NUMBER, commit $GIT_COMMIT)…"
+    PLIST="$CONTENTS/Info.plist"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $APP_VERSION" "$PLIST"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$PLIST"
+    /usr/libexec/PlistBuddy -c "Delete :TAGitCommit" "$PLIST" 2>/dev/null || true
+    /usr/libexec/PlistBuddy -c "Add :TAGitCommit string $GIT_COMMIT" "$PLIST"
+    if [ "$SIGN_IDENTITY" = "-" ]; then
+        # Editing Info.plist invalidates the signature; re-sign ad hoc, keeping entitlements.
+        codesign --force --sign - --preserve-metadata=entitlements,requirements,flags,runtime "$APP_BUNDLE"
+    fi
+    ok "Version stamped"
 else
     step "Creating app bundle structure…"
     rm -rf "$APP_BUNDLE"
@@ -252,6 +282,30 @@ step "Registering with LaunchServices & Siri…"
 /System/Library/Frameworks/CoreServices.framework/Versions/Current/Frameworks/LaunchServices.framework/Versions/Current/Support/lsregister -f -R -trusted "$APP_BUNDLE" 2>/dev/null || true
 ok "LaunchServices registered"
 
+# ─── Step 8: Install into /Applications (optional) ───────────────────────────
+if [ "$INSTALL" = "1" ]; then
+    INSTALLED="$INSTALL_DIR/$APP_NAME.app"
+    step "Installing to $INSTALLED…"
+    if pgrep -x "$APP_NAME" >/dev/null; then
+        osascript -e "quit app \"$APP_NAME\"" >/dev/null 2>&1 || true
+        for _ in $(seq 1 20); do pgrep -x "$APP_NAME" >/dev/null || break; sleep 0.5; done
+        pgrep -x "$APP_NAME" >/dev/null && fail "$APP_NAME is still running; quit it and retry"
+    fi
+    if [ -d "$INSTALLED" ]; then
+        # Move the old copy to the Trash rather than deleting it outright.
+        osascript -e "tell application \"Finder\" to delete POSIX file \"$INSTALLED\"" >/dev/null 2>&1 \
+            || rm -rf "$INSTALLED"
+    fi
+    ditto "$APP_BUNDLE" "$INSTALLED"
+    codesign --verify --deep --strict "$INSTALLED" 2>&1
+    /System/Library/Frameworks/CoreServices.framework/Versions/Current/Frameworks/LaunchServices.framework/Versions/Current/Support/lsregister -f -R -trusted "$INSTALLED" 2>/dev/null || true
+    # The built copy in ./build is also registered; drop it so Spotlight/Dock/Siri
+    # resolve "Todo Assistant" to the installed one.
+    /System/Library/Frameworks/CoreServices.framework/Versions/Current/Frameworks/LaunchServices.framework/Versions/Current/Support/lsregister -u "$APP_BUNDLE" 2>/dev/null || true
+    open "$INSTALLED"
+    ok "Installed and launched $APP_VERSION (build $BUILD_NUMBER, commit $GIT_COMMIT)"
+fi
+
 TOTAL_SIZE=$(du -sh "$APP_BUNDLE" | cut -f1 | xargs)
 
 echo ""
@@ -260,7 +314,7 @@ echo -e "${GREEN}  Build complete!${NC}"
 echo -e "${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
 echo ""
 echo "  App:      $APP_BUNDLE"
-echo "  Version:  $APP_VERSION (build $BUILD_NUMBER)"
+echo "  Version:  $APP_VERSION (build $BUILD_NUMBER, commit $GIT_COMMIT)"
 echo "  Size:     $TOTAL_SIZE"
 echo ""
 echo "  To run:   open \"$APP_BUNDLE\""
